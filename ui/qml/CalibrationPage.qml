@@ -79,8 +79,7 @@ ScrollView {
         }
     }
 
-    ColumnLayout {
-        width: parent.width
+    PageColumn {
         spacing: 12
 
         RowLayout {

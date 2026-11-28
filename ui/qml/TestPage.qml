@@ -48,10 +48,14 @@ ScrollView {
         return "%1  %2".arg(first).arg(second);
     }
 
+    // Wide enough to put the live drawing beside the sensor panels instead of
+    // stacking everything in one long column.
+    readonly property bool wide: availableWidth >= 1000
+
     contentWidth: availableWidth
 
-    ColumnLayout {
-        width: parent.width
+    PageColumn {
+        maxWidth: 1600
         spacing: 12
 
         // Which of the daemon's two streams to watch. Both are
@@ -108,60 +112,81 @@ ScrollView {
             }
         }
 
-        // Only shown when the selected source has nothing to report:
-        // with data on screen the drawing says it better than words.
-        Label {
-            visible: !InputMonitor.hasState
-            text: InputMonitor.note
-            wrapMode: Text.Wrap
-            Layout.fillWidth: true
-            Layout.leftMargin: 12
-            Layout.rightMargin: 12
-        }
-
-        ControllerView {
-            Layout.fillWidth: true
-            Layout.leftMargin: 12
-            Layout.rightMargin: 12
-            // The drawing has a fixed aspect ratio; height follows the
-            // width it is given so nothing is letterboxed.
-            Layout.preferredHeight: width * (implicitHeight / implicitWidth)
-            opacity: InputMonitor.hasState ? 1 : 0.45
-        }
-
-        Label {
-            Layout.fillWidth: true
-            Layout.leftMargin: 12
-            Layout.rightMargin: 12
-            horizontalAlignment: Text.AlignHCenter
-            text: InputMonitor.hasState
-                ? qsTr("D-pad: %1     L2: %2     R2: %3     Touch: %4")
-                    .arg(InputMonitor.dpadName()).arg(InputMonitor.l2).arg(InputMonitor.r2)
-                    .arg(root.touchSummary)
-                : ""
-            opacity: 0.75
-        }
-
-        GroupBox {
-            title: qsTr("Motion sensors")
-            Layout.fillWidth: true
-            Layout.leftMargin: 12
-            Layout.rightMargin: 12
-
-            MotionView {
-                anchors.fill: parent
-            }
-        }
-
-        GroupBox {
-            title: qsTr("Report timing")
+        GridLayout {
             Layout.fillWidth: true
             Layout.leftMargin: 12
             Layout.rightMargin: 12
             Layout.bottomMargin: 12
+            columns: root.wide ? 2 : 1
+            columnSpacing: 12
+            rowSpacing: 12
 
-            TimingView {
-                anchors.fill: parent
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignTop
+                // Equal share of the row when side by side.
+                Layout.preferredWidth: 1
+                spacing: 12
+
+                // Only shown when the selected source has nothing to report:
+                // with data on screen the drawing says it better than words.
+                Label {
+                    visible: !InputMonitor.hasState
+                    text: InputMonitor.note
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                }
+
+                ControllerView {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignHCenter
+                    // Width-driven with a fixed aspect ratio, capped so the
+                    // drawing never outgrows the visible page (at most 70% of
+                    // its height) nor 1.6x its design size, past which the
+                    // 2x-rasterised artwork would blur. Without the cap a
+                    // wide window made it taller than the screen.
+                    Layout.maximumWidth: Math.min(implicitWidth * 1.6,
+                        root.availableHeight * 0.7 * implicitWidth / implicitHeight)
+                    Layout.preferredHeight: width * (implicitHeight / implicitWidth)
+                    opacity: InputMonitor.hasState ? 1 : 0.45
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: InputMonitor.hasState
+                        ? qsTr("D-pad: %1     L2: %2     R2: %3     Touch: %4")
+                            .arg(InputMonitor.dpadName()).arg(InputMonitor.l2).arg(InputMonitor.r2)
+                            .arg(root.touchSummary)
+                        : ""
+                    opacity: 0.75
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignTop
+                Layout.preferredWidth: 1
+                spacing: 12
+
+                GroupBox {
+                    title: qsTr("Motion sensors")
+                    Layout.fillWidth: true
+
+                    MotionView {
+                        anchors.fill: parent
+                    }
+                }
+
+                GroupBox {
+                    title: qsTr("Report timing")
+                    Layout.fillWidth: true
+
+                    TimingView {
+                        anchors.fill: parent
+                    }
+                }
             }
         }
     }

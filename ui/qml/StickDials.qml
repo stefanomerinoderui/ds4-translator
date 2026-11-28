@@ -29,6 +29,10 @@ RowLayout {
 
     spacing: 24
 
+    // Dials grow with the space they get, from a size that still fits two
+    // side by side in the narrowest window up to one that stays a glance wide.
+    readonly property real dialSize: Math.max(130, Math.min(220, (width - 48) / 2.5))
+
     component Dial: ColumnLayout {
         id: dial
 
@@ -57,9 +61,12 @@ RowLayout {
 
             readonly property real radius: Math.min(width, height) / 2 - 6
 
-            Layout.preferredWidth: 150
-            Layout.preferredHeight: 150
+            Layout.preferredWidth: root.dialSize
+            Layout.preferredHeight: root.dialSize
             Layout.alignment: Qt.AlignHCenter
+            // Resizing clears the canvas; redraw at the new size.
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
 
             onPaint: {
                 const ctx = getContext("2d");

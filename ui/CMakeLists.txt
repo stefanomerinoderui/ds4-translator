@@ -66,6 +66,7 @@ qt_add_qml_module(ds4-translator-ui
         qml/CalibrationPage.qml
         qml/CalibrationWizard.qml
         qml/StickDials.qml
+        qml/PageColumn.qml
     SOURCES
         src/daemoncontroller.h
         src/daemoncontroller.cpp

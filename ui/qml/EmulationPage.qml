@@ -19,8 +19,7 @@ ScrollView {
 
     contentWidth: availableWidth
 
-    ColumnLayout {
-        width: parent.width
+    PageColumn {
         spacing: 16
 
         GroupBox {
