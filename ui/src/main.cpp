@@ -64,7 +64,10 @@ int main(int argc, char *argv[]) {
     // and quits when that window closes. That is also the default, since the
     // tray is opt-in.
     appController->setTrayAvailable(TrayIcon::isAvailable());
-    appController->setStartHidden(appController->trayActive() && parser.isSet(backgroundOption));
+    // Hidden either on request (--background, used by autostart) or by the
+    // stored "start minimized" preference.
+    appController->setStartHidden(appController->trayActive() &&
+                                  (parser.isSet(backgroundOption) || appController->startMinimized()));
 
     // Owned here rather than parented to the application object so it is
     // destroyed (and the icon withdrawn) on every exit path. Built whenever

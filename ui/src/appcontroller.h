@@ -34,6 +34,11 @@ class AppController : public QObject {
     // the single question the window needs answered, tray availability and
     // preference already folded in.
     Q_PROPERTY(bool hideOnClose READ hideOnClose NOTIFY hideOnCloseChanged)
+    // Start in the tray instead of opening the window, as --background does.
+    // Persisted, off by default; only honoured while the tray icon is active,
+    // so the window can never end up unreachable.
+    Q_PROPERTY(bool startMinimized READ startMinimized WRITE setStartMinimized NOTIFY
+                   startMinimizedChanged)
     // Whether the autostart entry exists. Off by default -- nothing is written
     // to the user's session config until they ask for it here.
     Q_PROPERTY(bool autostartEnabled READ autostartEnabled WRITE setAutostartEnabled NOTIFY
@@ -62,6 +67,9 @@ public:
     // program -- the one question the window actually needs answered.
     bool hideOnClose() const { return trayActive() && m_closeToTray; }
 
+    bool startMinimized() const { return m_startMinimized; }
+    void setStartMinimized(bool enabled);
+
     bool autostartEnabled() const { return m_autostartEnabled; }
     void setAutostartEnabled(bool enabled);
 
@@ -79,6 +87,7 @@ signals:
     void trayActiveChanged();
     void closeToTrayChanged();
     void hideOnCloseChanged();
+    void startMinimizedChanged();
     void autostartEnabledChanged();
     void settingsErrorChanged();
     void showWindowRequested();
@@ -89,10 +98,13 @@ private:
     // Writes the entry, pointing at the running binary with --background.
     bool writeAutostartFile(QString *error) const;
     void setSettingsError(const QString &error);
+    // Stores one boolean preference; on failure reports `what` in settingsError.
+    void saveBool(const char *key, bool value, const QString &what);
 
     bool m_trayAvailable = false;
     bool m_trayEnabled = false;
     bool m_closeToTray = true;
+    bool m_startMinimized = false;
     bool m_autostartEnabled = false;
     bool m_startHidden = false;
     QString m_settingsError;

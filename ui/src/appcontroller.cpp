@@ -14,6 +14,7 @@ namespace {
 // property names ever change.
 const char *const kTrayEnabledKey = "ui/trayEnabled";
 const char *const kCloseToTrayKey = "ui/closeToTray";
+const char *const kStartMinimizedKey = "ui/startMinimized";
 
 // Basename of the XDG autostart entry, without the .desktop suffix. Matches
 // the file the Makefile's uninstall targets clean up.
@@ -28,6 +29,7 @@ AppController::AppController(QObject *parent) : QObject(parent) {
     // Default true: someone who turned the tray icon on wants the applet to
     // outlive the window, which is the whole point of having one.
     m_closeToTray = settings.value(QLatin1String(kCloseToTrayKey), true).toBool();
+    m_startMinimized = settings.value(QLatin1String(kStartMinimizedKey), false).toBool();
     // The autostart state is not stored in QSettings -- the file on disk is
     // the truth, since the user (or a package) can add or remove it directly.
     m_autostartEnabled = QFileInfo::exists(autostartFilePath());
@@ -48,15 +50,7 @@ void AppController::setTrayEnabled(bool enabled) {
         return;
     }
     m_trayEnabled = enabled;
-
-    QSettings settings;
-    settings.setValue(QLatin1String(kTrayEnabledKey), enabled);
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
-        setSettingsError(tr("Could not save the tray preference to %1.").arg(settings.fileName()));
-    } else {
-        setSettingsError(QString());
-    }
+    saveBool(kTrayEnabledKey, enabled, tr("the tray preference"));
 
     emit trayEnabledChanged();
     emit trayActiveChanged();
@@ -75,18 +69,30 @@ void AppController::setCloseToTray(bool enabled) {
         return;
     }
     m_closeToTray = enabled;
-
-    QSettings settings;
-    settings.setValue(QLatin1String(kCloseToTrayKey), enabled);
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
-        setSettingsError(tr("Could not save the close behaviour to %1.").arg(settings.fileName()));
-    } else {
-        setSettingsError(QString());
-    }
+    saveBool(kCloseToTrayKey, enabled, tr("the close behaviour"));
 
     emit closeToTrayChanged();
     emit hideOnCloseChanged();
+}
+
+void AppController::setStartMinimized(bool enabled) {
+    if (m_startMinimized == enabled) {
+        return;
+    }
+    m_startMinimized = enabled;
+    saveBool(kStartMinimizedKey, enabled, tr("the start minimized preference"));
+    emit startMinimizedChanged();
+}
+
+void AppController::saveBool(const char *key, bool value, const QString &what) {
+    QSettings settings;
+    settings.setValue(QLatin1String(key), value);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        setSettingsError(tr("Could not save %1 to %2.").arg(what, settings.fileName()));
+    } else {
+        setSettingsError(QString());
+    }
 }
 
 QString AppController::autostartFilePath() {
