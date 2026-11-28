@@ -1,17 +1,18 @@
 # Graph Report - ds4-translator  (2026-11-28)
 
 ## Corpus Check
-- 152 files · ~169,750 words
+- 152 files · ~169,879 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 39 file(s) not represented in the graph (top: .qml 15, (none) 8, .toml 5)
+- Unclassified: 40 file(s) not represented in the graph (top: .qml 16, (none) 8, .toml 5)
+- WARNING: 40 of 197 files seen (20%) have no supported extractor and are missing from this graph entirely. It may look complete while representing only part of the codebase.
 
 ## Summary
-- 2756 nodes · 5377 edges · 175 communities (123 shown, 52 thin omitted)
+- 2763 nodes · 5384 edges · 170 communities (118 shown, 52 thin omitted)
 - Extraction: 88% EXTRACTED · 12% INFERRED · 0% AMBIGUOUS · INFERRED: 628 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `a897e33a`
+- Built from commit: `ae0b9a0a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -30,11 +31,11 @@
 - Hardware verify.sh
 - DaemonController (UI)
 - ds4-ctl CLI
-- CablePairTest
+- test_pairing.cpp
 - UI IPC client
 - libudev stub tests
-- main
-- hid-bpf/hid_bpf_helpers.h
+- src/main.cpp
+- pairing.cpp
 - USB HID transport (libusb)
 - ds4t-vcore.c
 - ipc-client.cpp
@@ -50,7 +51,7 @@
 - steps
 - ControllerType
 - TEST_F
-- lint.yml
+- steps
 - InputState
 - trayicon.cpp
 - TEST_F
@@ -68,9 +69,8 @@
 - steps.py
 - Button
 - tests.yml
-- name
+- with
 - DualShock 4 base layout diagram (unlabelled SVG)
-- Ds4Output
 - TEST
 - jobs
 - ds4t-vhid.c
@@ -79,14 +79,14 @@
 - SyntheticState
 - Hide methods (legacy/unbind/unlink)
 - TimingStats
-- fake-pad.c
+- functionfs-backend.c
 - steps
 - IncludeTest
 - compatibility
 - ds4-translator README
 - OutputState
 - How DS4-Translator Works
-- Controls
+- test_usb_transport.cpp
 - hid-ds4-translator kernel module (Option A binder)
 - Unimplemented DualShock 4 features
 - dualshock4_touch_point
@@ -94,7 +94,7 @@
 - Bluetooth HID authorization prompt screenshot
 - TEST
 - ds4t-chardev.c
-- src/main.cpp
+- close
 - time
 - static_checks.sh
 - compatibility-arch
@@ -106,17 +106,17 @@
 - TEST
 - CalibrationController
 - simulate_arch_release.sh
-- ioctl
+- virtual-check.c
 - ioctl
 - rebind-unbound-controllers.sh
 - bt-disconnect.sh
 - build.sh
 - InputMonitor::disconnectStream
 - Graphify usage rules
-- PhysicalNode
-- singleinstance.cpp
+- open_and_hide_physical_unbind
+- closedir
 - plan
-- string
+- ipc-client.h
 - dualshock4_input_report_bt
 - dualsense_touch_point
 - dualshock4_input_report_usb
@@ -129,8 +129,7 @@
 - TEST
 - lib.sh
 - scenario.py
-- string
-- SingleInstance
+- FakeBus
 - string
 - udev-spoof.c
 - test-binder.sh
@@ -139,9 +138,7 @@
 - DriverTransportTest
 - hid-ds4-translator (kernel module)
 - rules
-- read_available
-- .read
-- TransportState
+- ReadStatus
 - integration
 - analyze.sh
 - run-vm.sh
@@ -153,13 +150,10 @@
 - vector
 - TEST
 - RootBroker
-- State
 - calibrationcontroller.cpp
-- hid-driver-sysfs.h
 - Action
 - PhysicalFeatureIo
 - TEST
-- DaemonController::DaemonController
 
 ## God Nodes (most connected - your core abstractions)
 1. `InputMonitor` - 109 edges
@@ -169,21 +163,21 @@
 5. `main()` - 68 edges
 6. `CalibrationController` - 67 edges
 7. `close()` - 47 edges
-8. `ioctl()` - 39 edges
-9. `AppController` - 38 edges
+8. `AppController` - 43 edges
+9. `ioctl()` - 39 edges
 10. `TransportState` - 34 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `in_loop()` --calls--> `write()`  [INFERRED]
+  src/functionfs-backend.c → tools/ds4-intercept/intercept.c
 - `on_ringbuf_report()` --calls--> `write()`  [INFERRED]
   src/hid-bpf-transport.cpp → tools/ds4-intercept/intercept.c
 - `LLVMFuzzerTestOneInput()` --calls--> `parse_hid_id()`  [INFERRED]
   tests/fuzz/fuzz_parsers.cpp → src/hid-unbind-detect.cpp
 - `TEST()` --calls--> `dpad_name()`  [INFERRED]
   tests/unit/test_ipc_protocol.cpp → src/ipc-client.cpp
-- `TEST()` --calls--> `controller_type_is_xbox()`  [INFERRED]
-  tests/unit/test_translate.cpp → src/translate.cpp
-- `TEST()` --calls--> `controller_type_is_gip()`  [INFERRED]
-  tests/unit/test_translate.cpp → src/translate.cpp
+- `IncludeTest` --uses--> `ScenarioError`  [INFERRED]
+  tests/hwtest/test_scenario.py → tools/hwtest/hwtest/scenario.py
 
 ## Import Cycles
 - None detected.
@@ -192,7 +186,7 @@
 - **Arch package release and signing pipeline** — packaging_arch_readme_pacman_repository, packaging_arch_readme_arch_repo_ci, packaging_arch_readme_signing, packaging_arch_index_pacman_repo_page [EXTRACTED 1.00]
 - **Mechanisms for hiding the Bluetooth physical pad** — docs_how_it_works_hide_methods, docs_how_it_works_hid_generic_swap, docs_how_it_works_mac_squat, docs_how_it_works_unlink_nodes [EXTRACTED 1.00]
 
-## Communities (175 total, 52 thin omitted)
+## Communities (170 total, 52 thin omitted)
 
 ### Community 0 - "Result"
 Cohesion: 0.10
@@ -208,31 +202,31 @@ Nodes (14): StickCircularity, kBuckets, kMinRadius, m_max, State, circles, fille
 
 ### Community 4 - "TEST"
 Cohesion: 0.04
-Nodes (10): build_ds4_output_report(), calculate_crc32(), bluetooth_calibration_report(), fill_payload(), fill_touch(), le16(), make_firmware_report(), neutral() (+2 more)
+Nodes (8): bluetooth_calibration_report(), fill_payload(), fill_touch(), le16(), make_firmware_report(), neutral(), sample_output(), TEST()
 
 ### Community 5 - "Release workflow (CI)"
 Cohesion: 0.05
 Nodes (47): container, needs, permissions, runs-on, steps, needs, permissions, runs-on (+39 more)
 
 ### Community 6 - "ds4t-gadget.c"
-Cohesion: 0.11
+Cohesion: 0.12
 Nodes (27): ds4t_gadget_alloc_req(), ds4t_gadget_bind(), ds4t_gadget_class(), ds4t_gadget_config_desc(), ds4t_gadget_disable(), ds4t_gadget_disconnect(), ds4t_gadget_enable(), ds4t_gadget_exit() (+19 more)
 
 ### Community 7 - "TEST_F"
-Cohesion: 0.11
+Cohesion: 0.12
 Nodes (5): ds4_add(), TEST_F(), uevent(), UeventFeed, fds_
 
 ### Community 8 - "translate.cpp"
-Cohesion: 0.08
-Nodes (40): emit_input_report(), send_gip_guide_event(), ascii_field(), BatteryState, BATTERY_CHARGING, BATTERY_DISCHARGING, BATTERY_FULL, build_ds4_usb_report() (+32 more)
+Cohesion: 0.06
+Nodes (52): emit_input_report(), send_gip_guide_event(), ascii_field(), BatteryState, BATTERY_CHARGING, BATTERY_DISCHARGING, BATTERY_FULL, build_ds4_output_report() (+44 more)
 
 ### Community 9 - "Executor"
 Cohesion: 0.14
 Nodes (9): Step, substitute(), Executor, hit(), probe(), Outcome, Runner, StepFailed (+1 more)
 
 ### Community 10 - "intercept.c"
-Cohesion: 0.08
-Nodes (58): build_feature_report(), build_ffs_descriptors(), build_ffs_strings(), ensure_configfs_mounted(), ep0_loop(), find_udc(), functionfs_init(), functionfs_send_event_packet() (+50 more)
+Cohesion: 0.16
+Nodes (32): pump_thread_fn(), pump_thread_fn(), classify_path(), decode_evdev_ioctl(), decode_hidraw_ioctl(), decode_ioctl(), dev_type_str(), dup() (+24 more)
 
 ### Community 11 - "Hardware verify.sh"
 Cohesion: 0.07
@@ -246,33 +240,33 @@ Nodes (21): DaemonController, m_activeBackend, m_buildError, m_connectionType, m
 Cohesion: 0.11
 Nodes (37): button_names_joined(), ButtonSpec, bit, dpad, name, calibrate_step(), calibrate_stick_center(), calibrate_triggers() (+29 more)
 
-### Community 14 - "CablePairTest"
+### Community 14 - "test_pairing.cpp"
 Cohesion: 0.09
 Nodes (9): CablePairTest, dir, key, pad, FakePad, accepts_set, answers, sent (+1 more)
 
 ### Community 15 - "UI IPC client"
-Cohesion: 0.08
-Nodes (15): IpcClient::closeConnection(), IpcClient::isBusy(), IpcClient::onReadable(), IpcClient::onTimeout(), IpcClient::startNext(), IpcClient, IpcClient::IpcClient(), m_buffer (+7 more)
+Cohesion: 0.09
+Nodes (16): LLVMFuzzerTestOneInput(), IpcClient::closeConnection(), IpcClient::isBusy(), IpcClient::onReadable(), IpcClient::onTimeout(), IpcClient::startNext(), IpcClient, IpcClient::IpcClient() (+8 more)
 
 ### Community 16 - "libudev stub tests"
 Cohesion: 0.09
 Nodes (14): fake_parent(), is_tagged(), physical_ds4(), TEST(), udev_device, devpath, pid, uevent (+6 more)
 
-### Community 17 - "main"
-Cohesion: 0.08
-Nodes (41): bind, driver_transport_detach(), functionfs_close(), hid_uevent_monitor_open(), background_delayed_udevadm_trigger(), create_kernel_virtual(), create_virtual_device(), create_virtual_device_backend() (+33 more)
+### Community 17 - "src/main.cpp"
+Cohesion: 0.07
+Nodes (49): backend_type_config_str(), backend_type_name(), BackendType, BACKEND_FUNCTIONFS, BACKEND_KERNEL, BACKEND_KERNEL_USB, BACKEND_UHID, create_virtual_device() (+41 more)
 
-### Community 18 - "hid-bpf/hid_bpf_helpers.h"
+### Community 18 - "pairing.cpp"
 Cohesion: 0.07
 Nodes (17): extract_bits(), field_end_byte(), field_start_byte(), BPF_PROG(), bluez_ds4_device_info(), build_ds4_pairing_report(), cable_pair(), choose_adapter() (+9 more)
 
 ### Community 19 - "USB HID transport (libusb)"
-Cohesion: 0.08
-Nodes (26): abort_transport(), feature_control_transfer(), find_transport(), on_transfer_done(), TransportState, active_transfer, bus_number, ctx (+18 more)
+Cohesion: 0.09
+Nodes (24): feature_control_transfer(), find_transport(), on_transfer_done(), TransportState, active_transfer, bus_number, ctx, device_address (+16 more)
 
 ### Community 20 - "ds4t-vcore.c"
 Cohesion: 0.10
-Nodes (35): ds4t_pad_find(), ds4t_pad_get(), ds4t_pad_put(), ds4t_pad_unregister(), ds4t_release(), ds4t_remove(), ds4t_gadget_ep0_complete(), ds4_calibration_report() (+27 more)
+Nodes (34): ds4t_pad_find(), ds4t_pad_get(), ds4t_pad_put(), ds4t_pad_unregister(), ds4t_release(), ds4t_remove(), ds4t_gadget_ep0_complete(), ds4_calibration_report() (+26 more)
 
 ### Community 21 - "ipc-client.cpp"
 Cohesion: 0.17
@@ -283,12 +277,12 @@ Cohesion: 0.06
 Nodes (41): build_calibration_command(), build_flash_mode_report(), build_flash_select_report(), build_reset_report(), calibration_run_step(), calibration_target_name(), CalibrationStep, CAL_STEP_SAMPLE (+33 more)
 
 ### Community 23 - "Bluetooth output pacer"
-Cohesion: 0.13
-Nodes (10): BtOutputPacer, cond_, kMinInterval, last_write_, mutex_, pending_, pending_fd_, pending_state_ (+2 more)
+Cohesion: 0.09
+Nodes (18): BtOutputPacer, cond_, kMinInterval, last_write_, mutex_, pending_, pending_fd_, pending_state_ (+10 more)
 
 ### Community 24 - "AppController (UI)"
-Cohesion: 0.08
-Nodes (8): AppController, m_autostartEnabled, m_closeToTray, m_settingsError, m_startHidden, m_trayAvailable, m_trayEnabled, QML_ELEMENT
+Cohesion: 0.07
+Nodes (9): AppController, m_autostartEnabled, m_closeToTray, m_settingsError, m_startHidden, m_startMinimized, m_trayAvailable, m_trayEnabled (+1 more)
 
 ### Community 25 - "FunctionFSDevice"
 Cohesion: 0.08
@@ -299,30 +293,30 @@ Cohesion: 0.13
 Nodes (11): AppController, DaemonController, TrayIcon, m_app, m_daemon, m_menu, m_summaryAction, m_tray (+3 more)
 
 ### Community 28 - "hid-unbind-detect.cpp"
-Cohesion: 0.32
+Cohesion: 0.36
 Nodes (10): hid_bus_scan_existing(), hid_devpath_is_own_virtual(), hid_id_env_matches_ds4(), hid_id_sysfs_matches_ds4(), hid_id_unbind(), hid_uevent_monitor_read(), hid_uevent_sender_is_kernel(), is_ds4_vid_pid_bus() (+2 more)
 
 ### Community 29 - "TEST_F"
-Cohesion: 0.10
-Nodes (14): abi_matches(), copy_field(), driver_transport_attach(), driver_transport_available(), driver_transport_create_virtual(), driver_transport_destroy_virtual(), driver_transport_inject(), driver_transport_link_virtual() (+6 more)
+Cohesion: 0.09
+Nodes (18): abi_matches(), copy_field(), driver_transport_attach(), driver_transport_available(), driver_transport_claim(), driver_transport_create_virtual(), driver_transport_destroy_virtual(), driver_transport_inject() (+10 more)
 
 ### Community 31 - "daemoncontroller.cpp"
-Cohesion: 0.21
-Nodes (6): DaemonController::beginInteraction(), DaemonController::endInteraction(), DaemonController::identify(), DaemonController::refreshStatus(), DaemonController::resetLed(), isHardwareTest()
+Cohesion: 0.19
+Nodes (7): DaemonController::beginInteraction(), DaemonController::endInteraction(), DaemonController::identify(), DaemonController::refreshStatus(), DaemonController::resetLed(), DaemonController::DaemonController(), isHardwareTest()
 
 ### Community 32 - "steps"
 Cohesion: 0.09
 Nodes (22): runs-on, steps, jobs, analyze, name, on, pull_request, push (+14 more)
 
 ### Community 33 - "ControllerType"
-Cohesion: 0.10
-Nodes (27): backend_for_type(), backend_type_config_str(), backend_type_name(), BackendType, BACKEND_FUNCTIONFS, BACKEND_KERNEL, BACKEND_KERNEL_USB, BACKEND_UHID (+19 more)
+Cohesion: 0.13
+Nodes (24): driver_transport_detach(), backend_for_type(), background_delayed_udevadm_trigger(), create_kernel_virtual(), create_virtual_device_backend(), driver_push_ignore_mac(), ffs_target_for_type(), read_config() (+16 more)
 
 ### Community 34 - "TEST_F"
 Cohesion: 0.12
 Nodes (3): usb_hid_transport_start(), TEST_F(), UsbTransportTest
 
-### Community 35 - "lint.yml"
+### Community 35 - "steps"
 Cohesion: 0.12
 Nodes (22): runs-on, steps, jobs, clang-tidy, lint, python, runs-on, steps (+14 more)
 
@@ -331,8 +325,8 @@ Cohesion: 0.10
 Nodes (21): decode_touch_point(), InputState, accel, buttons, dpad, gyro, has_motion, has_touch (+13 more)
 
 ### Community 37 - "trayicon.cpp"
-Cohesion: 0.16
-Nodes (3): appletIcon(), TrayIcon::buildMenu(), TrayIcon::TrayIcon()
+Cohesion: 0.14
+Nodes (4): appletIcon(), TrayIcon::buildMenu(), TrayIcon::isAvailable(), TrayIcon::TrayIcon()
 
 ### Community 38 - "TEST_F"
 Cohesion: 0.15
@@ -351,8 +345,8 @@ Cohesion: 0.11
 Nodes (18): dualsense_input_report, accel, buttons, gyro, points, reserved, reserved2, reserved3 (+10 more)
 
 ### Community 43 - "unistd"
-Cohesion: 0.19
-Nodes (5): set_error(), write_all(), write_file_atomic(), Clock, Clock
+Cohesion: 0.26
+Nodes (4): set_error(), write_all(), write_file_atomic(), Clock
 
 ### Community 45 - "DualShock 4 plain layout diagram (SVG, 600x400, Inkscape)"
 Cohesion: 0.16
@@ -363,12 +357,12 @@ Cohesion: 0.24
 Nodes (3): CliTest, run_cli(), scenario_file()
 
 ### Community 47 - "usb_hid_transport_open"
-Cohesion: 0.23
-Nodes (13): device_still_present(), find_hid_interface(), is_own_virtual_usb_device(), usb_hid_transport_open(), libusb_device, libusb_free_config_descriptor(), libusb_free_device_list(), libusb_get_active_config_descriptor() (+5 more)
+Cohesion: 0.19
+Nodes (16): device_still_present(), find_hid_interface(), is_own_virtual_usb_device(), usb_hid_transport_open(), libusb_context, libusb_device, libusb_exit(), libusb_free_config_descriptor() (+8 more)
 
 ### Community 48 - "hid-bpf-transport.cpp"
-Cohesion: 0.25
-Nodes (8): bpf_object_path(), find_hidraw_node(), find_pinned_ringbuf(), hid_bpf_transport_close(), hid_bpf_transport_open(), log_write_error(), on_ringbuf_report(), run_udev_hid_bpf()
+Cohesion: 0.05
+Nodes (24): bpf_object_path(), find_hidraw_node(), find_pinned_ringbuf(), hid_bpf_transport_close(), hid_bpf_transport_open(), log_write_error(), on_ringbuf_report(), run_udev_hid_bpf() (+16 more)
 
 ### Community 51 - "Button"
 Cohesion: 0.13
@@ -386,17 +380,13 @@ Nodes (15): Button, Circle, Cross, L1, L2, L3, Options, Ps (+7 more)
 Cohesion: 0.15
 Nodes (12): concurrency, cancel-in-progress, group, name, on, pull_request, push, workflow_call (+4 more)
 
-### Community 55 - "name"
+### Community 55 - "with"
 Cohesion: 0.24
 Nodes (19): steps, steps, steps, steps, steps, steps, steps, continue-on-error (+11 more)
 
 ### Community 56 - "DualShock 4 base layout diagram (unlabelled SVG)"
 Cohesion: 0.17
 Nodes (12): Shoulder bumpers L1/R1, DualShock 4 controller, DualShock 4 base layout diagram (unlabelled SVG), D-pad, Face buttons (cross, circle, square, triangle), Light bar, PS button, Share and Options buttons (+4 more)
-
-### Community 57 - "Ds4Output"
-Cohesion: 0.25
-Nodes (8): Ds4Output, b, flash_off, flash_on, g, motor_left, motor_right, r
 
 ### Community 58 - "TEST"
 Cohesion: 0.14
@@ -411,8 +401,8 @@ Cohesion: 0.19
 Nodes (7): ds4t_control_device(), ds4t_vhid_core(), ds4t_vhid_front_input(), ds4t_vhid_front_start(), ds4t_vhid_output_report(), ds4t_vhid_parse(), ds4t_vhid_raw_request()
 
 ### Community 61 - "libusb_stub.cpp"
-Cohesion: 0.17
-Nodes (20): usb_hid_transport_close(), Clock, last_feature_set(), libusb_attach_kernel_driver(), libusb_claim_interface(), libusb_close(), libusb_context, libusb_control_transfer() (+12 more)
+Cohesion: 0.19
+Nodes (17): usb_hid_transport_close(), Clock, last_feature_set(), libusb_attach_kernel_driver(), libusb_claim_interface(), libusb_close(), libusb_control_transfer(), libusb_detach_kernel_driver() (+9 more)
 
 ### Community 62 - "Security findings register"
 Cohesion: 0.20
@@ -430,9 +420,9 @@ Nodes (10): hid-generic swap, Hide methods (legacy/unbind/unlink), MAC squat, Un
 Cohesion: 0.20
 Nodes (9): TimingStats, interval_max_us, interval_mean_us, interval_min_us, latency_max_us, latency_mean_us, reports, window_us (+1 more)
 
-### Community 67 - "fake-pad.c"
-Cohesion: 0.14
-Nodes (9): answer_get_report(), crc32_seeded(), create_device(), handle_events(), main(), send_input(), sleep_ms(), uhid_write() (+1 more)
+### Community 67 - "functionfs-backend.c"
+Cohesion: 0.10
+Nodes (19): build_feature_report(), build_ffs_descriptors(), build_ffs_strings(), ensure_configfs_mounted(), ep0_loop(), functionfs_init(), functionfs_send_event_packet(), functionfs_send_input_report() (+11 more)
 
 ### Community 68 - "steps"
 Cohesion: 0.22
@@ -454,9 +444,9 @@ Nodes (8): format_output_line(), OutputState, blue, green, red, rumble_left, rum
 Cohesion: 0.33
 Nodes (7): FunctionFS backend, How DS4-Translator Works, Haptics rumble heuristic, Emulation type none, udev hide rules (72-ds4-translator-hide.rules), Virtual controller identity and feature reports, Light bar flash passthrough
 
-### Community 74 - "Controls"
-Cohesion: 0.33
-Nodes (5): Controls, feed, gone, reclaimed, wedge
+### Community 74 - "test_usb_transport.cpp"
+Cohesion: 0.18
+Nodes (6): Clock, Controls, feed, gone, reclaimed, wedge
 
 ### Community 75 - "hid-ds4-translator kernel module (Option A binder)"
 Cohesion: 0.29
@@ -482,9 +472,9 @@ Nodes (5): Buttons: Always accept, Accept, Deny, DS4 controller Bluetooth pairin
 Cohesion: 0.13
 Nodes (11): ds4t_dbg_show(), ds4t_feature_request(), ds4t_get_calibration(), ds4t_ioctl(), ds4t_pad_report(), ds4t_poll(), ds4t_read(), ds4t_ring_at() (+3 more)
 
-### Community 82 - "src/main.cpp"
-Cohesion: 0.09
-Nodes (34): functionfs_set_ds4_firmware(), capture_physical_features_hidraw(), capture_physical_features_usb(), clear_physical_firmware(), driver_push_ignore_mac(), hidraw_get_feature(), kernel_link_virtual(), kick_bt_full_report_mode() (+26 more)
+### Community 82 - "close"
+Cohesion: 0.23
+Nodes (13): bind, functionfs_close(), hid_uevent_monitor_open(), destroy_virtual_device(), read_hid_ignore_special_drivers(), restore_bt_driver_from_generic(), setup_ipc_socket(), swap_bt_driver_to_generic() (+5 more)
 
 ### Community 83 - "time"
 Cohesion: 0.15
@@ -495,8 +485,8 @@ Cohesion: 0.50
 Nodes (4): container, needs, runs-on, compatibility-arch
 
 ### Community 86 - "ds4t-driver.c"
-Cohesion: 0.13
-Nodes (17): ds4t_pad_alloc(), ds4t_pad_register(), ds4t_control_release(), ds4t_mac_ignored(), ds4t_attach(), ds4t_attached(), ds4t_bus_event(), ds4t_detach() (+9 more)
+Cohesion: 0.12
+Nodes (18): ds4t_pad_alloc(), ds4t_pad_register(), ds4t_control_release(), ds4t_mac_ignored(), ds4t_attach(), ds4t_attached(), ds4t_bus_event(), ds4t_detach() (+10 more)
 
 ### Community 88 - "Source"
 Cohesion: 0.50
@@ -507,36 +497,36 @@ Cohesion: 0.67
 Nodes (3): security, needs, runs-on
 
 ### Community 91 - "TEST"
-Cohesion: 0.08
-Nodes (24): ds4t_build_ds4(), ds4t_build_dualsense(), ds4t_calibration_to_usb_layout(), ds4t_crc32(), ds4t_decode_ds4_battery(), ds4t_encode_dualsense_battery(), ds4t_parse_input(), ds4t_parse_output() (+16 more)
+Cohesion: 0.06
+Nodes (33): ds4t_build_ds4(), ds4t_build_dualsense(), ds4t_calibration_to_usb_layout(), ds4t_crc32(), ds4t_decode_ds4_battery(), ds4t_encode_dualsense_battery(), ds4t_parse_input(), ds4t_parse_output() (+25 more)
 
 ### Community 92 - "CalibrationController"
 Cohesion: 0.05
 Nodes (22): CalibrationController, m_actions, m_coverage, m_instruction, m_ipc, m_keepRotatingHint, m_message, m_pauseTimer (+14 more)
 
-### Community 94 - "ioctl"
-Cohesion: 0.20
-Nodes (12): abs_value(), fill_injected(), get_fail_nth(), hidraw_rumble(), main(), open_event_node(), print_state(), read_features() (+4 more)
+### Community 94 - "virtual-check.c"
+Cohesion: 0.19
+Nodes (14): abs_value(), fill_injected(), get_fail_nth(), hid_id_by_mac(), hidraw_rumble(), main(), open_event_node(), open_hidraw_by_mac() (+6 more)
 
 ### Community 95 - "ioctl"
-Cohesion: 0.25
-Nodes (14): driver_transport_get_calibration(), driver_transport_set_feature(), do_calibration(), do_control(), do_feature_get(), do_feature_set(), do_hidraw_feature(), do_info() (+6 more)
+Cohesion: 0.18
+Nodes (17): driver_transport_get_calibration(), driver_transport_set_feature(), do_calibration(), do_control(), do_feature_get(), do_feature_set(), do_hidraw_feature(), do_hold() (+9 more)
 
-### Community 101 - "PhysicalNode"
-Cohesion: 0.12
-Nodes (16): device_node_sysfs_path(), discard_pending_bt_output(), get_event_nodes(), open_and_hide_physical(), PhysicalNode, fd, is_grabbed, is_unlinked (+8 more)
+### Community 101 - "open_and_hide_physical_unbind"
+Cohesion: 0.09
+Nodes (30): functionfs_set_ds4_firmware(), capture_physical_features_hidraw(), capture_physical_features_usb(), clear_physical_firmware(), discard_pending_bt_output(), get_event_nodes(), hidraw_get_feature(), kernel_link_virtual() (+22 more)
 
-### Community 102 - "singleinstance.cpp"
-Cohesion: 0.22
-Nodes (3): SingleInstance::socketPath(), ensurePrivateDirectory(), SingleInstance::SingleInstance()
+### Community 102 - "closedir"
+Cohesion: 0.60
+Nodes (5): find_udc(), closedir(), get_tracked_dir(), readdir(), untrack_dir()
 
 ### Community 103 - "plan"
 Cohesion: 0.22
 Nodes (4): PlanTest, _Lenient, plan(), walk()
 
-### Community 104 - "string"
-Cohesion: 0.20
-Nodes (5): StatusField, key, value, LLVMFuzzerTestOneInput(), LLVMFuzzerTestOneInput()
+### Community 104 - "ipc-client.h"
+Cohesion: 0.16
+Nodes (6): StatusField, key, value, LLVMFuzzerTestOneInput(), write_hid_driver_sysfs(), write_hid_driver_sysfs_for()
 
 ### Community 105 - "dualshock4_input_report_bt"
 Cohesion: 0.25
@@ -559,7 +549,7 @@ Cohesion: 0.10
 Nodes (19): container, name, runs-on, steps, jobs, build, name, on (+11 more)
 
 ### Community 112 - "StickCoverage"
-Cohesion: 0.15
+Cohesion: 0.13
 Nodes (11): StickCoverage::progress(), StickCoverage, kBuckets, kBucketsForCircle, kMinRadius, kTargetCircles, m_sticks, Stick (+3 more)
 
 ### Community 114 - "test-hotswap.sh"
@@ -571,7 +561,7 @@ Cohesion: 0.22
 Nodes (11): ds4t_debugfs_exit(), ds4t_debugfs_init(), ds4t_control_create_virtual(), ds4t_control_exit(), ds4t_control_init(), ds4t_control_inject(), ds4t_control_ioctl(), ds4t_control_link_virtual() (+3 more)
 
 ### Community 118 - "test_ipc_transport.cpp"
-Cohesion: 0.19
+Cohesion: 0.16
 Nodes (6): FakeDaemon, dir_, handler_, listen_fd_, thread_, read_command()
 
 ### Community 119 - "TEST"
@@ -586,16 +576,12 @@ Nodes (9): bound_driver(), check(), check_no_splat(), cleanup(), hid_dev_by_mac(
 Cohesion: 0.19
 Nodes (14): _argv(), check_variables(), texts(), visit(), _expand_steps(), load(), _number(), _parse_guard() (+6 more)
 
-### Community 122 - "string"
-Cohesion: 0.16
+### Community 122 - "FakeBus"
+Cohesion: 0.25
 Nodes (5): FakeBus, bind_attempts, bt_bound, bt_exists, usb
 
-### Community 123 - "SingleInstance"
-Cohesion: 0.19
-Nodes (7): main(), SingleInstance::listen(), SingleInstance::notifyRunningInstance(), SingleInstance, m_server, public, TrayIcon::isAvailable()
-
 ### Community 124 - "string"
-Cohesion: 0.18
+Cohesion: 0.15
 Nodes (5): BtSuppression, Ops, exists, usb_present, TEST()
 
 ### Community 125 - "udev-spoof.c"
@@ -626,17 +612,9 @@ Nodes (7): Build, hid-ds4-translator (kernel module), Install with DKMS, Lint an
 Cohesion: 0.33
 Nodes (5): rules, self-repository, superfluous-actions, disable, ignore
 
-### Community 132 - "read_available"
+### Community 132 - "ReadStatus"
 Cohesion: 0.40
 Nodes (5): ReadStatus, Again, Data, Eof, Error
-
-### Community 133 - ".read"
-Cohesion: 0.26
-Nodes (7): driver_transport_claim(), driver_transport_set_ignore_mac(), do_hold(), main(), read_reports(), wait_for_disconnect(), write_output()
-
-### Community 134 - "TransportState"
-Cohesion: 0.22
-Nodes (8): TransportState, hidraw_fd, pump_thread, rb, ringbuf_map_fd, stop_flag, sv, sysfs_path
 
 ### Community 135 - "integration"
 Cohesion: 0.67
@@ -655,24 +633,20 @@ Cohesion: 0.51
 Nodes (8): config_path(), driver_dev_dir(), driver_module_dir(), from_env(), none_sentinel_path(), runtime_dir(), socket_path(), state_dir()
 
 ### Community 153 - "interrupt_transfer"
-Cohesion: 0.31
-Nodes (7): cancel_active_transfer(), interrupt_transfer(), transfer_status_to_error(), libusb_alloc_transfer(), libusb_cancel_transfer(), libusb_free_transfer(), libusb_submit_transfer()
+Cohesion: 0.24
+Nodes (9): abort_transport(), cancel_active_transfer(), interrupt_transfer(), transfer_status_to_error(), watchdog_thread_fn(), libusb_alloc_transfer(), libusb_cancel_transfer(), libusb_free_transfer() (+1 more)
 
 ### Community 154 - "vector"
 Cohesion: 0.18
 Nodes (18): backend_values(), build_calibrate(), build_set_backend(), build_set_mac_squat(), build_set_type(), calibration_target_values(), check_value(), contains() (+10 more)
 
 ### Community 155 - "TEST"
-Cohesion: 0.12
+Cohesion: 0.13
 Nodes (6): normalise(), turn_of(), axis(), circle_into(), TEST(), turn()
 
 ### Community 156 - "RootBroker"
 Cohesion: 0.21
 Nodes (3): RootBrokerTest, BrokerError, RootBroker
-
-### Community 157 - "State"
-Cohesion: 0.25
-Nodes (8): State, b, flash_off, flash_on, g, motor_left, motor_right, r
 
 ### Community 158 - "calibrationcontroller.cpp"
 Cohesion: 0.18
@@ -687,23 +661,23 @@ Cohesion: 0.22
 Nodes (8): driver_transport_get_feature(), physical_feature_path(), PhysicalFeatureIo, fd_, Path, Driver, Hidraw, UsbTransport
 
 ## Knowledge Gaps
-- **449 isolated node(s):** `kSourceCount`, `m_accumulated`, `m_active`, `m_allSources`, `m_buffer` (+444 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1175 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **450 isolated node(s):** `QML_ELEMENT`, `m_trayAvailable`, `m_trayEnabled`, `m_closeToTray`, `m_startMinimized` (+445 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1181 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **52 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `InputMonitor` connect `Qt UI model (DS4 settings)` to `TimingStats`, `InputMonitor::disconnectStream`, `InputState`, `inputmonitor.h`, `OutputState`, `inputmonitor.cpp`, `Button`, `Source`, `.selected`?**
-  _High betweenness centrality (0.086) - this node is a cross-community bridge._
+  _High betweenness centrality (0.084) - this node is a cross-community bridge._
 - **Are the 35 inferred relationships involving `TEST()` (e.g. with `backend_values()` and `build_calibrate()`) actually correct?**
   _`TEST()` has 35 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `kSourceCount`, `m_accumulated`, `m_active` to the rest of the system?**
-  _449 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **What connects `QML_ELEMENT`, `m_trayAvailable`, `m_trayEnabled` to the rest of the system?**
+  _450 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `Result` be split into smaller, more focused modules?**
   _Cohesion score 0.10285714285714286 - nodes in this community are weakly interconnected._
-- **Why does `close()` connect `main` to `.read`, `TEST_F`, `intercept.c`, `ds4-ctl CLI`, `UI IPC client`, `ipc-client.cpp`, `TEST_F`, `inputmonitor.cpp`, `unistd`, `hid-bpf-transport.cpp`, `libusb_stub.cpp`, `fake-pad.c`, `TEST`, `src/main.cpp`, `ioctl`, `ioctl`, `InputMonitor::disconnectStream`, `PhysicalNode`, `string`, `test_ipc_transport.cpp`?**
-  _High betweenness centrality (0.050) - this node is a cross-community bridge._
+- **Why does `close()` connect `close` to `TEST_F`, `intercept.c`, `ds4-ctl CLI`, `UI IPC client`, `src/main.cpp`, `ipc-client.cpp`, `TEST_F`, `ControllerType`, `inputmonitor.cpp`, `unistd`, `hid-bpf-transport.cpp`, `libusb_stub.cpp`, `functionfs-backend.c`, `TEST`, `TEST`, `virtual-check.c`, `ioctl`, `InputMonitor::disconnectStream`, `open_and_hide_physical_unbind`, `test_ipc_transport.cpp`?**
+  _High betweenness centrality (0.062) - this node is a cross-community bridge._
 - **Are the 23 inferred relationships involving `TEST()` (e.g. with `build_ds4_output_report()` and `build_gip_input_report()`) actually correct?**
   _`TEST()` has 23 INFERRED edges - model-reasoned connections that need verification._
 - **Should `Qt UI model (DS4 settings)` be split into smaller, more focused modules?**
