@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <pthread.h>
 #include <stddef.h>
+#include <linux/aio_abi.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -48,14 +49,16 @@ struct FunctionFSDevice {
     pthread_t out_thread;
     bool out_thread_spawned;
 
-    // write() on ep1 blocks until the host reads the packet, same reasoning
-    // as the other two backends' report_mutex/report_cond fields -- a
-    // dedicated in_thread owns the actual write(); functionfs_send_input_report()
-    // only ever stages the latest report into this single-slot mailbox.
-    pthread_t in_thread;
-    bool in_thread_spawned;
-    pthread_mutex_t report_mutex;
-    pthread_cond_t report_cond;
+    // IN endpoint (ep1), written with kernel AIO from the daemon's main
+    // thread: at most one packet in flight (in_buf), the rest staged below
+    // until functionfs_handle_in_completion() reaps it. Main thread only.
+    aio_context_t in_ctx;
+    int in_eventfd;
+    struct iocb in_iocb;
+    bool in_flight;
+    int in_last_errno;
+    uint8_t in_buf[FFS_PACKET_MAX];
+    // Newest input report not yet submitted: a newer one replaces it.
     uint8_t pending_report[FFS_PACKET_MAX];
     size_t pending_report_len;
     bool report_pending;
@@ -104,7 +107,14 @@ void functionfs_set_calibration(const uint8_t cal[36]);
 // Controller"). Ignored for the Xbox targets: xpad names the device itself.
 bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *product_name);
 void functionfs_close(struct FunctionFSDevice *dev);
+// Sends (or, while a packet is in flight, stages) the newest input report.
+// This and functionfs_send_event_packet()/functionfs_handle_in_completion()
+// must all be called from the same thread (the daemon's main loop).
 bool functionfs_send_input_report(struct FunctionFSDevice *dev, const uint8_t *data, size_t size);
+// The eventfd that becomes readable when an IN transfer completes; poll it
+// and call functionfs_handle_in_completion() on POLLIN. -1 when not open.
+int functionfs_in_fd(const struct FunctionFSDevice *dev);
+void functionfs_handle_in_completion(struct FunctionFSDevice *dev);
 // Whether the host has enabled the function (FUNCTIONFS_ENABLE seen, no
 // DISABLE since), and whether the gadget is up at all; safe from any thread.
 bool functionfs_is_configured(const struct FunctionFSDevice *dev);

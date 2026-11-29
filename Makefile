@@ -491,8 +491,20 @@ $(USB_TEST_BIN)-tsan: $(USB_TEST_SRC) $(wildcard src/*.h tests/stubs/*.h)
 	@mkdir -p $(TEST_BUILD_DIR)
 	$(CXX) $(TEST_CXXFLAGS) -fsanitize=thread -o $@ $(USB_TEST_SRC) $(GTEST_LDFLAGS) -lpthread
 
-test-component: $(COMPONENT_TEST_BIN) $(SPOOF_TEST_BIN) $(SPOOF_STUB_DIR)/libudev.so.1 $(USB_TEST_BIN)
+# The FunctionFS IN path (kernel AIO plus staging) against a pipe standing in
+# for the endpoint; the backend is C, so it is compiled on its own.
+FFS_TEST_BIN = $(TEST_BUILD_DIR)/functionfs-in-tests
+FFS_TEST_OBJ = $(TEST_BUILD_DIR)/functionfs-backend.o
+$(FFS_TEST_OBJ): src/functionfs-backend.c $(wildcard src/*.h) kernel/ds4t-translate.h
+	@mkdir -p $(TEST_BUILD_DIR)
+	$(CC) -O1 -g $(PRODUCT_WARNINGS) -c -o $@ $<
+$(FFS_TEST_BIN): tests/component/test_functionfs_in.cpp $(FFS_TEST_OBJ) $(KTRANSLATE_OBJ)
+	@mkdir -p $(TEST_BUILD_DIR)
+	$(CXX) $(TEST_CXXFLAGS) -o $@ $^ $(GTEST_LDFLAGS) -lpthread
+
+test-component: $(COMPONENT_TEST_BIN) $(SPOOF_TEST_BIN) $(SPOOF_STUB_DIR)/libudev.so.1 $(USB_TEST_BIN) $(FFS_TEST_BIN)
 	$(COMPONENT_TEST_BIN) $(GTEST_ARGS)
+	$(FFS_TEST_BIN) $(GTEST_ARGS)
 	LD_LIBRARY_PATH=$(SPOOF_STUB_DIR) $(SPOOF_TEST_BIN) $(GTEST_ARGS)
 	$(USB_TEST_BIN) $(GTEST_ARGS)
 

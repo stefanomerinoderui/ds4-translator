@@ -15,6 +15,8 @@
 #include <errno.h>
 #include <signal.h>
 #include <time.h>
+#include <sys/eventfd.h>
+#include <sys/syscall.h>
 #include <linux/usb/ch9.h>
 #include <linux/usb/functionfs.h>
 
@@ -45,7 +47,6 @@ static bool is_gip_target(int target_type) {
 }
 
 static void* ep0_loop(void *arg);
-static void* in_loop(void *arg);
 static void* out_loop(void *arg);
 
 /* MAC the emulated device advertises: uhid's uniq and the gadget's
@@ -481,67 +482,100 @@ static void* out_loop(void *arg) {
     return NULL;
 }
 
-// Owns the actual (blocking) write() -- see the report_mutex/report_cond
-// fields' doc comment in the header for why this can't run on whatever
-// thread calls functionfs_send_input_report().
-static void* in_loop(void *arg) {
-    struct FunctionFSDevice *dev = (struct FunctionFSDevice *)arg;
-    uint8_t local_buf[FFS_PACKET_MAX];
-    int last_errno = 0; // log each distinct write() error once, not per report
+// The IN endpoint is written with kernel AIO rather than a blocking write()
+// on a helper thread: the caller's thread submits the packet straight to the
+// UDC when nothing is in flight, and the completion is reaped from the main
+// loop through an eventfd. One report is in flight at most; anything sent
+// meanwhile is staged (queued events, then the newest input report) and goes
+// out from functionfs_handle_in_completion(). No thread hop, no condvar wakeup.
+static long sys_io_setup(unsigned int nr, aio_context_t *ctx) { return syscall(SYS_io_setup, nr, ctx); }
+static long sys_io_destroy(aio_context_t ctx) { return syscall(SYS_io_destroy, ctx); }
+static long sys_io_submit(aio_context_t ctx, long n, struct iocb **iocbs) {
+    return syscall(SYS_io_submit, ctx, n, iocbs);
+}
+static long sys_io_getevents(aio_context_t ctx, long min_nr, long nr, struct io_event *events,
+                             struct timespec *timeout) {
+    return syscall(SYS_io_getevents, ctx, min_nr, nr, events, timeout);
+}
 
-    while (flag_get(&dev->device_open)) {
-        pthread_mutex_lock(&dev->report_mutex);
-        while (flag_get(&dev->device_open) && !dev->report_pending && dev->event_count == 0) {
-            pthread_cond_wait(&dev->report_cond, &dev->report_mutex);
-        }
-        if (!flag_get(&dev->device_open)) {
-            pthread_mutex_unlock(&dev->report_mutex);
-            break;
-        }
-        // Queued event packets first, one per pass, so they reach the host
-        // ahead of (and never get replaced by) the newest input report.
-        size_t len;
-        if (dev->event_count > 0) {
-            len = dev->event_queue_len[dev->event_head];
-            memcpy(local_buf, dev->event_queue[dev->event_head], len);
-            dev->event_head = (dev->event_head + 1) % FFS_EVENT_QUEUE_SIZE;
-            dev->event_count--;
-        } else {
-            len = dev->pending_report_len;
-            memcpy(local_buf, dev->pending_report, len);
-            dev->report_pending = false;
-        }
-        pthread_mutex_unlock(&dev->report_mutex);
-
-        if (!flag_get(&dev->configured) || dev->ep_in_fd < 0) continue;
-
-        ssize_t rv = write(dev->ep_in_fd, local_buf, len);
-        if (rv < 0 && errno != EINTR) {
-            if (errno != last_errno) {
-                perror("write(ep1)");
-                last_errno = errno;
-            }
-            usleep(2000);
-        } else if (rv >= 0) {
-            last_errno = 0;
-        }
+// Logs each distinct IN error once rather than once per report.
+static void note_in_result(struct FunctionFSDevice *dev, int err, const char *what) {
+    if (err == 0) {
+        dev->in_last_errno = 0;
+    } else if (err != dev->in_last_errno) {
+        (void)fprintf(stderr, "functionfs: %s(ep1): %s\n", what, strerror(err));
+        dev->in_last_errno = err;
     }
-    return NULL;
+}
+
+// Submits the next staged packet if the endpoint is idle. Queued event
+// packets go first, one at a time, so they reach the host ahead of (and are
+// never replaced by) the newest input report. A packet that cannot be
+// submitted is dropped, not retried here: the next report or completion
+// tries again, so a persistent error can never become a busy loop.
+static void in_submit_next(struct FunctionFSDevice *dev) {
+    if (dev->in_flight || dev->in_eventfd < 0) return;
+
+    size_t len;
+    if (dev->event_count > 0) {
+        len = dev->event_queue_len[dev->event_head];
+        memcpy(dev->in_buf, dev->event_queue[dev->event_head], len);
+        dev->event_head = (dev->event_head + 1) % FFS_EVENT_QUEUE_SIZE;
+        dev->event_count--;
+    } else if (dev->report_pending) {
+        len = dev->pending_report_len;
+        memcpy(dev->in_buf, dev->pending_report, len);
+        dev->report_pending = false;
+    } else {
+        return;
+    }
+    if (!flag_get(&dev->configured)) return;
+
+    memset(&dev->in_iocb, 0, sizeof(dev->in_iocb));
+    dev->in_iocb.aio_lio_opcode = IOCB_CMD_PWRITE;
+    dev->in_iocb.aio_fildes = (uint32_t)dev->ep_in_fd;
+    dev->in_iocb.aio_buf = (uint64_t)(uintptr_t)dev->in_buf;
+    dev->in_iocb.aio_nbytes = len;
+    dev->in_iocb.aio_flags = IOCB_FLAG_RESFD;
+    dev->in_iocb.aio_resfd = (uint32_t)dev->in_eventfd;
+    struct iocb *list[1] = { &dev->in_iocb };
+    // ep1 is O_NONBLOCK, so a submit racing FUNCTIONFS_DISABLE fails with
+    // EAGAIN instead of sleeping until the host enables the endpoint again.
+    if (sys_io_submit(dev->in_ctx, 1, list) == 1) {
+        dev->in_flight = true;
+    } else {
+        note_in_result(dev, errno, "io_submit");
+    }
+}
+
+int functionfs_in_fd(const struct FunctionFSDevice *dev) {
+    return dev->in_eventfd;
+}
+
+void functionfs_handle_in_completion(struct FunctionFSDevice *dev) {
+    uint64_t ready;
+    if (read(dev->in_eventfd, &ready, sizeof(ready)) != (ssize_t)sizeof(ready)) return;
+
+    struct io_event ev;
+    struct timespec no_wait = { 0, 0 };
+    while (sys_io_getevents(dev->in_ctx, 0, 1, &ev, &no_wait) == 1) {
+        dev->in_flight = false;
+        // A transfer the host stopped by disabling the function is not an
+        // error worth reporting; the next enable starts afresh.
+        const int err = ev.res < 0 && ev.res != -ESHUTDOWN ? (int)-ev.res : 0;
+        note_in_result(dev, err, "write");
+    }
+    in_submit_next(dev);
 }
 
 bool functionfs_send_input_report(struct FunctionFSDevice *dev, const uint8_t *data, size_t size) {
     if (!flag_get(&dev->configured) || dev->ep_in_fd < 0) return false;
     if (size > sizeof(dev->pending_report)) return false;
 
-    pthread_mutex_lock(&dev->report_mutex);
     memcpy(dev->pending_report, data, size);
     dev->pending_report_len = size;
     dev->report_pending = true;
-    pthread_mutex_unlock(&dev->report_mutex);
-    // Signalled after unlocking, so in_loop does not wake only to block
-    // again on the still-held mutex.
-    pthread_cond_signal(&dev->report_cond);
-
+    in_submit_next(dev);
     return true;
 }
 
@@ -557,7 +591,6 @@ bool functionfs_send_event_packet(struct FunctionFSDevice *dev, const uint8_t *d
     if (!flag_get(&dev->configured) || dev->ep_in_fd < 0) return false;
     if (size == 0 || size > FFS_PACKET_MAX) return false;
 
-    pthread_mutex_lock(&dev->report_mutex);
     if (dev->event_count == FFS_EVENT_QUEUE_SIZE) {
         (void)fprintf(stderr, "functionfs: event queue full, dropping oldest packet\n");
         dev->event_head = (dev->event_head + 1) % FFS_EVENT_QUEUE_SIZE;
@@ -567,11 +600,7 @@ bool functionfs_send_event_packet(struct FunctionFSDevice *dev, const uint8_t *d
     memcpy(dev->event_queue[slot], data, size);
     dev->event_queue_len[slot] = size;
     dev->event_count++;
-    pthread_mutex_unlock(&dev->report_mutex);
-    // Signalled after unlocking, so in_loop does not wake only to block
-    // again on the still-held mutex.
-    pthread_cond_signal(&dev->report_cond);
-
+    in_submit_next(dev);
     return true;
 }
 
@@ -630,6 +659,23 @@ static const struct GadgetIdentity *gadget_identity(int target_type) {
     }
 }
 
+// Cancels and waits for the in-flight IN transfer, if any (so the kernel is
+// done with in_buf), then closes every endpoint file.
+static void release_endpoints(struct FunctionFSDevice *dev) {
+    if (dev->in_ctx) { sys_io_destroy(dev->in_ctx); dev->in_ctx = 0; }
+    dev->in_flight = false;
+    if (dev->in_eventfd >= 0) { close(dev->in_eventfd); dev->in_eventfd = -1; }
+    if (dev->ep0_fd >= 0) { close(dev->ep0_fd); dev->ep0_fd = -1; }
+    if (dev->ep_in_fd >= 0) { close(dev->ep_in_fd); dev->ep_in_fd = -1; }
+    if (dev->ep_out_fd >= 0) { close(dev->ep_out_fd); dev->ep_out_fd = -1; }
+}
+
+static bool init_failed(struct FunctionFSDevice *dev) {
+    release_endpoints(dev);
+    teardown_gadget_dir();
+    return false;
+}
+
 bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *product_name) {
     dev->ep0_fd = -1;
     dev->ep_in_fd = -1;
@@ -639,13 +685,14 @@ bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *
     dev->target_type = target_type;
     dev->ep0_thread_spawned = false;
     dev->out_thread_spawned = false;
-    dev->in_thread_spawned = false;
+    dev->in_ctx = 0;
+    dev->in_eventfd = -1;
+    dev->in_flight = false;
+    dev->in_last_errno = 0;
     dev->pending_report_len = 0;
     dev->report_pending = false;
     dev->event_head = 0;
     dev->event_count = 0;
-    pthread_mutex_init(&dev->report_mutex, NULL);
-    pthread_cond_init(&dev->report_cond, NULL);
 
     if (!ensure_configfs_mounted()) return false;
 
@@ -689,67 +736,68 @@ bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *
     ok = ok && make_dir(GADGET_DIR "/functions/ffs." FUNCTION_NAME);
 
     if (!ok) {
-        teardown_gadget_dir();
-        return false;
+        return init_failed(dev);
     }
 
     if (symlink(GADGET_DIR "/functions/ffs." FUNCTION_NAME, GADGET_DIR "/configs/c.1/" FUNCTION_NAME) != 0 && errno != EEXIST) {
         perror("symlink ffs function into config");
-        teardown_gadget_dir();
-        return false;
+        return init_failed(dev);
     }
 
     if (!make_dir(MOUNT_POINT)) {
-        teardown_gadget_dir();
-        return false;
+        return init_failed(dev);
     }
     if (mount(FUNCTION_NAME, MOUNT_POINT, "functionfs", 0, NULL) != 0) {
         perror("mount functionfs");
-        teardown_gadget_dir();
-        return false;
+        return init_failed(dev);
     }
 
     dev->ep0_fd = open(MOUNT_POINT "/ep0", O_RDWR);
     if (dev->ep0_fd < 0) {
         perror(MOUNT_POINT "/ep0");
-        teardown_gadget_dir();
-        return false;
+        return init_failed(dev);
     }
 
     uint8_t descs_buf[256];
     size_t descs_len = build_ffs_descriptors(target_type, descs_buf);
     if (write(dev->ep0_fd, descs_buf, descs_len) < 0) {
         perror("write ep0 (descriptors)");
-        teardown_gadget_dir();
-        return false;
+        return init_failed(dev);
     }
 
     uint8_t strings_buf[64];
     size_t strings_len = build_ffs_strings(strings_buf);
     if (write(dev->ep0_fd, strings_buf, strings_len) < 0) {
         perror("write ep0 (strings)");
-        teardown_gadget_dir();
-        return false;
+        return init_failed(dev);
     }
 
-    dev->ep_in_fd = open(MOUNT_POINT "/ep1", O_RDWR);
+    dev->ep_in_fd = open(MOUNT_POINT "/ep1", O_RDWR | O_NONBLOCK);
     dev->ep_out_fd = open(MOUNT_POINT "/ep2", O_RDWR);
     if (dev->ep_in_fd < 0 || dev->ep_out_fd < 0) {
         perror(MOUNT_POINT "/ep1 or ep2");
-        teardown_gadget_dir();
-        return false;
+        return init_failed(dev);
+    }
+
+    if (sys_io_setup(1, &dev->in_ctx) < 0) {
+        perror("io_setup (FunctionFS IN endpoint)");
+        dev->in_ctx = 0;
+        return init_failed(dev);
+    }
+    dev->in_eventfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (dev->in_eventfd < 0) {
+        perror("eventfd (FunctionFS IN endpoint)");
+        return init_failed(dev);
     }
 
     char udc_name[256];
     if (!find_udc(udc_name, sizeof(udc_name))) {
-        teardown_gadget_dir();
-        return false;
+        return init_failed(dev);
     }
     char udc_line[300];
     (void)snprintf(udc_line, sizeof(udc_line), "%s\n", udc_name);
     if (!write_file_str(GADGET_DIR "/UDC", udc_line)) {
-        teardown_gadget_dir();
-        return false;
+        return init_failed(dev);
     }
 
     flag_set(&dev->device_open, true);
@@ -757,9 +805,9 @@ bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *
     printf("FunctionFS emulation running on %s (UDC %s)\n", MOUNT_POINT, udc_name);
     DBG("functionfs_init: ep0=%d ep1=%d ep2=%d", dev->ep0_fd, dev->ep_in_fd, dev->ep_out_fd);
 
-    // sigaction, not signal(): see hidg-backend.c's identical comment --
-    // glibc's signal() defaults to SA_RESTART, which would swallow the
-    // SIGUSR1 used to break these threads out of their blocking read()/write().
+    // sigaction, not signal(): glibc's signal() defaults to SA_RESTART,
+    // which would swallow the SIGUSR1 used to break the ep0 and out threads
+    // out of their blocking read().
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = dummy_signal_handler;
@@ -774,11 +822,6 @@ bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *
         dev->out_thread_spawned = true;
     } else {
         perror("Failed to spawn functionfs out_loop thread");
-    }
-    if (pthread_create(&dev->in_thread, NULL, in_loop, dev) == 0) {
-        dev->in_thread_spawned = true;
-    } else {
-        perror("Failed to spawn functionfs in_loop thread");
     }
 
     return true;
@@ -812,18 +855,6 @@ void functionfs_close(struct FunctionFSDevice *dev) {
         interrupt_and_join(dev->out_thread);
         dev->out_thread_spawned = false;
     }
-    if (dev->in_thread_spawned) {
-        pthread_kill(dev->in_thread, SIGUSR1);
-        pthread_mutex_lock(&dev->report_mutex);
-        pthread_cond_signal(&dev->report_cond);
-        pthread_mutex_unlock(&dev->report_mutex);
-        pthread_join(dev->in_thread, NULL);
-        dev->in_thread_spawned = false;
-    }
-    pthread_mutex_destroy(&dev->report_mutex);
-    pthread_cond_destroy(&dev->report_cond);
-    if (dev->ep0_fd >= 0) { close(dev->ep0_fd); dev->ep0_fd = -1; }
-    if (dev->ep_in_fd >= 0) { close(dev->ep_in_fd); dev->ep_in_fd = -1; }
-    if (dev->ep_out_fd >= 0) { close(dev->ep_out_fd); dev->ep_out_fd = -1; }
+    release_endpoints(dev);
     teardown_gadget_dir();
 }

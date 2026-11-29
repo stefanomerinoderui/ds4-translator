@@ -2160,7 +2160,7 @@ static BackendType backend_for_type(ControllerType type) {
         default: return backend_for_ds4;
     }
 }
-FunctionFSDevice virtual_functionfs = { .ep0_fd = -1, .ep_in_fd = -1, .ep_out_fd = -1, .device_open = false, .configured = false, .target_type = 0, .out_thread_spawned = false, .in_thread_spawned = false, .pending_report_len = 0, .report_pending = false };
+FunctionFSDevice virtual_functionfs = { .ep0_fd = -1, .ep_in_fd = -1, .ep_out_fd = -1, .device_open = false, .configured = false, .target_type = 0, .out_thread_spawned = false, .in_ctx = 0, .in_eventfd = -1, .in_flight = false, .pending_report_len = 0, .report_pending = false };
 
 extern "C" {
 int phy_fd = -1;
@@ -3519,6 +3519,7 @@ int main(int argc, char* argv[]) {
         int uhid_poll_idx = -1;
         int server_poll_idx = -1;
         int uevent_poll_idx = -1;
+        int ffs_in_poll_idx = -1;
         if (g_hid_uevent_fd >= 0) {
             struct pollfd p;
             p.fd = g_hid_uevent_fd;
@@ -3542,7 +3543,15 @@ int main(int argc, char* argv[]) {
             phy_poll_idx = static_cast<int>(pfds.size() - 1);
         }
         if (backend_type == BACKEND_FUNCTIONFS) {
-            // EP0/OUT events handled by dedicated backend threads — no fd polling needed
+            // EP0/OUT are handled by backend threads; only IN completions
+            // come back here, so the next staged report goes out at once.
+            if (functionfs_in_fd(&virtual_functionfs) >= 0) {
+                struct pollfd p;
+                p.fd = functionfs_in_fd(&virtual_functionfs);
+                p.events = POLLIN;
+                pfds.push_back(p);
+                ffs_in_poll_idx = static_cast<int>(pfds.size() - 1);
+            }
         } else {
             if (uhid_fd >= 0) {
                 struct pollfd p;
@@ -3579,6 +3588,12 @@ int main(int argc, char* argv[]) {
             if (errno == EINTR) continue;
             std::cerr << "Poll failed: " << strerror(errno) << std::endl;
             break;
+        }
+
+        // Reaped before any new input below, so a report emitted this pass
+        // finds the IN endpoint idle and is submitted directly.
+        if (ffs_in_poll_idx >= 0 && (poll_entry(pfds, ffs_in_poll_idx).revents & POLLIN)) {
+            functionfs_handle_in_completion(&virtual_functionfs);
         }
 
         // A physical DS4/DualSense just appeared at the HID-bus level
