@@ -36,10 +36,6 @@ QIcon appletIcon() {
 
 } // namespace
 
-bool TrayIcon::isAvailable() {
-    return QSystemTrayIcon::isSystemTrayAvailable();
-}
-
 TrayIcon::TrayIcon(DaemonController *daemon, AppController *app, QObject *parent)
     : QObject(parent), m_daemon(daemon), m_app(app), m_tray(new QSystemTrayIcon(this)),
       m_menu(new QMenu()) {

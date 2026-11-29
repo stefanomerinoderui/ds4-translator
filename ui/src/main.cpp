@@ -8,6 +8,7 @@
 #include "appcontroller.h"
 #include "daemoncontroller.h"
 #include "singleinstance.h"
+#include "trayhost.h"
 #include "trayicon.h"
 
 int main(int argc, char *argv[]) {
@@ -28,7 +29,7 @@ int main(int argc, char *argv[]) {
     QCommandLineOption backgroundOption(
         QStringList{QStringLiteral("b"), QStringLiteral("background")},
         QStringLiteral("Start in the tray without opening the settings window "
-                       "(ignored when the session has no tray)."));
+                       "(the window opens anyway if no tray turns up)."));
     parser.addOption(backgroundOption);
     parser.process(app);
 
@@ -63,21 +64,21 @@ int main(int argc, char *argv[]) {
     // from, so the app behaves like an ordinary one: it always opens a window
     // and quits when that window closes. That is also the default, since the
     // tray is opt-in.
-    appController->setTrayAvailable(TrayIcon::isAvailable());
+    //
     // Hidden either on request (--background, used by autostart) or by the
-    // stored "start minimized" preference.
-    appController->setStartHidden(appController->trayActive() &&
+    // stored "start minimized" preference. Decided before the tray is known to
+    // be there: at login the panel that hosts it often starts after this app,
+    // and the window is opened later instead if no tray turns up (below).
+    appController->setStartHidden(appController->trayEnabled() &&
                                   (parser.isSet(backgroundOption) || appController->startMinimized()));
 
     // Owned here rather than parented to the application object so it is
-    // destroyed (and the icon withdrawn) on every exit path. Built whenever
+    // destroyed (and the icon withdrawn) on every exit path. Built as soon as
     // the session has a tray at all, even if the preference is off: showing
     // and hiding one icon is cheaper and less fragile than creating and
     // destroying the object as the user toggles the setting.
     std::unique_ptr<TrayIcon> trayIcon;
-    if (appController->trayAvailable()) {
-        trayIcon = std::make_unique<TrayIcon>(daemonController, appController);
-    }
+    TrayHost trayHost;
 
     const auto applyTrayState = [&app, appController, &trayIcon]() {
         if (trayIcon) {
@@ -97,6 +98,25 @@ int main(int argc, char *argv[]) {
         QObject::connect(appController, &AppController::closeToTrayChanged, &app, applyTrayState);
     applyTrayState();
 
+    // The icon object is created before the tray is reported available, so
+    // the state change above finds it in place.
+    const QMetaObject::Connection trayHostConnection = QObject::connect(
+        &trayHost, &TrayHost::availableChanged, appController,
+        [&trayIcon, &trayHost, appController, daemonController]() {
+            if (trayHost.isAvailable() && !trayIcon) {
+                trayIcon = std::make_unique<TrayIcon>(daemonController, appController);
+            }
+            appController->setTrayAvailable(trayHost.isAvailable());
+        });
+    // Started hidden but no tray came up: open the window rather than leave
+    // the app running with no way to reach it.
+    const QMetaObject::Connection trayWaitConnection =
+        QObject::connect(&trayHost, &TrayHost::settled, appController, [&trayHost, appController]() {
+            if (!trayHost.isAvailable() && appController->startHidden()) {
+                appController->requestShowWindow();
+            }
+        });
+
     // Another launch asking for the window: the same request the tray menu's
     // "Settings…" entry makes.
     const QMetaObject::Connection showRequestConnection = QObject::connect(
@@ -105,6 +125,8 @@ int main(int argc, char *argv[]) {
 
     engine.loadFromModule("Ds4Translator", "Main");
     const auto dropConnections = [&]() {
+        QObject::disconnect(trayHostConnection);
+        QObject::disconnect(trayWaitConnection);
         QObject::disconnect(trayStateConnection);
         QObject::disconnect(closeBehaviourConnection);
         QObject::disconnect(showRequestConnection);
@@ -113,6 +135,9 @@ int main(int argc, char *argv[]) {
         dropConnections();
         return 1;
     }
+
+    // After the window exists: settling without a tray asks it to show.
+    trayHost.start();
 
     const int status = app.exec();
     dropConnections();

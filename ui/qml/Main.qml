@@ -27,6 +27,15 @@ ApplicationWindow {
     Connections {
         target: AppController
         function onShowWindowRequested() {
+            // A window Qt counts as shown can still have nothing on screen:
+            // shown during login, before the compositor had a real output,
+            // it may never have been mapped, and show() on it does nothing.
+            // Hiding it first makes show() map a fresh one. A window that is
+            // merely covered or on another workspace is re-opened here too,
+            // which is what asking for it from a launcher or the tray means.
+            if (window.visible && !window.active) {
+                window.hide();
+            }
             window.show();
             window.raise();
             window.requestActivate();

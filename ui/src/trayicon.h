@@ -23,9 +23,6 @@ public:
     TrayIcon(DaemonController *daemon, AppController *app, QObject *parent = nullptr);
     ~TrayIcon() override;
 
-    // True if a StatusNotifierItem host / tray actually accepted the icon.
-    static bool isAvailable();
-
     // The icon is created once and shown or withdrawn from here, so toggling
     // the preference does not have to tear the object down.
     void setVisible(bool visible);
