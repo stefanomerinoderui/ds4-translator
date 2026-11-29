@@ -32,7 +32,7 @@ make -C "$ROOT/kernel" KDIR="$KDIR" >/dev/null
 make -C "$ROOT" build/ds4-translator build/ds4-ctl >/dev/null
 gcc -Wall -Wextra -Werror -O2 -o "$BUILD/fake-pad" "$HERE/fake-pad.c"
 gcc -Wall -Wextra -Werror -O2 -o "$BUILD/pad-client" "$HERE/pad-client.c"
-gcc -Wall -Wextra -Werror -O2 -o "$BUILD/virtual-check" "$HERE/virtual-check.c"
+gcc -Wall -Wextra -Werror -O2 -pthread -o "$BUILD/virtual-check" "$HERE/virtual-check.c"
 # Optional: SDL's view of the emulated pad (what most games are built on).
 rm -f "$BUILD/sdl-rumble"
 if pkg-config --exists sdl2 2>/dev/null; then

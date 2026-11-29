@@ -320,12 +320,12 @@ EXPORT_SYMBOL_GPL(ds4t_vcore_output);
 
 /* ------------------------------------------------------------------- input */
 
-/* Translates and delivers one input; v->lock held with interrupts off. */
+/* Translates and delivers one input; v->input_lock held, interrupts off. */
 static void ds4t_virt_emit(struct ds4t_virtual *v, const struct ds4t_input *in)
 {
 	const bool real_battery = v->src;
 
-	lockdep_assert_held(&v->lock);
+	lockdep_assert_held(&v->input_lock);
 	if (v->type == DS4T_VIRTUAL_DS4)
 		ds4t_build_ds4(in, real_battery, v->inbuf);
 	else
@@ -344,9 +344,14 @@ void ds4t_virtual_input(struct ds4t_pad *pad, const u8 *data, int size)
 	v = rcu_dereference(ds4t_virt);
 	if (v && READ_ONCE(v->live) && READ_ONCE(v->src) == pad &&
 	    !ds4t_parse_input(data, size, &in)) {
-		spin_lock_irqsave(&v->lock, flags);
-		ds4t_virt_emit(v, &in);
-		spin_unlock_irqrestore(&v->lock, flags);
+		spin_lock_irqsave(&v->input_lock, flags);
+		/*
+		 * Again under the lock: once ds4t_virt_follow() has moved on
+		 * (and sent neutral input), nothing from this pad may follow.
+		 */
+		if (v->src == pad)
+			ds4t_virt_emit(v, &in);
+		spin_unlock_irqrestore(&v->input_lock, flags);
 	}
 	rcu_read_unlock();
 }
@@ -369,7 +374,8 @@ static void ds4t_virt_neutral(struct ds4t_input *in)
  * the game sees neutral input: nothing is held down on a pad that is gone.
  * Straight from one pad to another (a Bluetooth/USB switch) it does not: the
  * next report comes from the new pad, with no neutral input in between for a
- * game to see as every button let go.
+ * game to see as every button let go. input_lock is held throughout, so no
+ * report from the old pad is delivered after the switch.
  */
 static struct ds4t_pad *ds4t_virt_follow(struct ds4t_virtual *v,
 					 struct ds4t_pad *pad,
@@ -379,19 +385,23 @@ static struct ds4t_pad *ds4t_virt_follow(struct ds4t_virtual *v,
 	struct ds4t_pad *old;
 	struct ds4t_input in;
 
-	spin_lock_irq(&v->lock);
+	spin_lock_irq(&v->input_lock);
+	spin_lock(&v->lock);
 	old = v->src;
 	if ((expect && old != expect) || (!pad && !old)) {
-		spin_unlock_irq(&v->lock);
+		spin_unlock(&v->lock);
+		spin_unlock_irq(&v->input_lock);
 		return NULL;
 	}
 	WRITE_ONCE(v->src, pad);
-	if (!pad && old && v->live) {
+	old_cache = old != pad ? ds4t_virt_fcache_reset(v) : NULL;
+	spin_unlock(&v->lock);
+
+	if (!pad && READ_ONCE(v->live)) {
 		ds4t_virt_neutral(&in);
 		ds4t_virt_emit(v, &in);
 	}
-	old_cache = old != pad ? ds4t_virt_fcache_reset(v) : NULL;
-	spin_unlock_irq(&v->lock);
+	spin_unlock_irq(&v->input_lock);
 	kfree(old_cache);
 	return old;
 }
@@ -454,9 +464,9 @@ int ds4t_virtual_inject(const u8 *report, size_t len)
 	rcu_read_lock();
 	v = rcu_dereference(ds4t_virt);
 	if (v && READ_ONCE(v->live)) {
-		spin_lock_irqsave(&v->lock, flags);
+		spin_lock_irqsave(&v->input_lock, flags);
 		ds4t_virt_emit(v, &in);
-		spin_unlock_irqrestore(&v->lock, flags);
+		spin_unlock_irqrestore(&v->input_lock, flags);
 		ret = 0;
 	}
 	rcu_read_unlock();
@@ -493,6 +503,7 @@ static struct ds4t_virtual *ds4t_virt_alloc(const struct ds4t_virtual_cfg *cfg)
 		v->mac_le[i] = mac[5 - i];
 	v->out.blue = 255;
 	v->skip_next_led = true;
+	spin_lock_init(&v->input_lock);
 	spin_lock_init(&v->lock);
 	INIT_DELAYED_WORK(&v->output_work, ds4t_virt_output_workfn);
 	INIT_WORK(&v->fcache_work, ds4t_virt_fcache_workfn);

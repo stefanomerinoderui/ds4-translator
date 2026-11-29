@@ -160,6 +160,21 @@ check "everything is released when the pad goes away" \
     wait_virtual "^final $NEUTRAL_STATE\$"
 stop_virtual
 
+# Input delivery (its own lock) against rumble, feature reads and following
+# the pad or none (the core's state lock, taken inside the input lock there).
+# A lockdep or KASAN report from it shows up in the splat check at the end.
+for type in 1 2; do
+    echo "# type $type: input, output, features and pad switches all at once"
+    start_pad bt "$MAC_PAD" --fixed 1 --stream 1 || nok "fake pad did not become ready"
+    start_virtual --type "$type" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --stress 5 --hold 1
+    check "the stress run completes without a refused request" \
+        bash -c "for _ in \$(seq 150); do grep -Eq '^stress done .* errors=0\$' /tmp/virtual.log && exit 0; sleep 0.1; done; exit 1"
+    check "and the pad's own input still gets through afterwards" \
+        wait_virtual "^final $FIXED_STATE\$"
+    stop_virtual
+    stop_pads
+done
+
 echo "# a second virtual controller is refused, and the module still unloads"
 start_pad bt "$MAC_PAD" --fixed 1 --stream 1 || nok "fake pad did not become ready"
 start_virtual --type 1 --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --hold 3

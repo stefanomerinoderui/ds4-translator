@@ -45,7 +45,7 @@ struct ds4t_vfront_ops {
 	 * ds4t_vcore_*() call may be in flight from this frontend.
 	 */
 	void (*stop)(struct ds4t_virtual *v);
-	/* Atomic, v->lock held: hand one input report to the host. */
+	/* Atomic, v->input_lock held: hand one input report to the host. */
 	void (*input)(struct ds4t_virtual *v, u8 *report, size_t len);
 	struct module *owner;
 };
@@ -59,10 +59,22 @@ struct ds4t_virtual {
 	/* Set once ops->start() has returned; input is dropped before. */
 	bool live;
 
+	/*
+	 * Serialises input delivery: building a report and ops->input(), which
+	 * for a hid_device runs the whole hid-playstation and evdev path. Kept
+	 * apart from lock so that rumble, LED and feature requests from the
+	 * host never wait behind it. Lock order: input_lock, then lock.
+	 */
+	spinlock_t input_lock;
+	u8 seq;			/* DualSense report counter; input_lock */
+	u8 inbuf[DS4T_VIRT_REPORT_SIZE];	/* input_lock */
+
 	spinlock_t lock;	/* everything below */
-	struct ds4t_pad *src;	/* followed pad, holds a reference; or NULL */
-	u8 seq;			/* DualSense report counter */
-	u8 inbuf[DS4T_VIRT_REPORT_SIZE];
+	/*
+	 * Followed pad, holds a reference; or NULL. While v is published it
+	 * is written under both locks, so either one is enough to read it.
+	 */
+	struct ds4t_pad *src;
 	struct ds4t_fcache *fcache;	/* NULL until read, or for a BT pad */
 
 	struct ds4t_output out;

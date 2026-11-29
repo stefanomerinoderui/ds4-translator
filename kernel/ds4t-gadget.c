@@ -14,8 +14,8 @@
  * one-interface HID device gets are answered here.
  *
  * Contexts: setup(), the endpoint completions and input() run in atomic
- * context. Lock order: the core's v->lock, then g->lock; nothing here calls
- * back into the core, or into the UDC, with g->lock held.
+ * context. Lock order: the core's v->input_lock, then g->lock; nothing here
+ * calls back into the core, or into the UDC, with g->lock held.
  */
 
 #include <linux/kernel.h>
@@ -206,7 +206,7 @@ static void ds4t_gadget_in_complete(struct usb_ep *ep, struct usb_request *req)
 		ds4t_gadget_queue_in(g);
 }
 
-/* Core callback; atomic, the core's v->lock held. Newest report wins. */
+/* Core callback; atomic, the core's v->input_lock held. Newest report wins. */
 static void ds4t_gadget_input(struct ds4t_virtual *v, u8 *report, size_t len)
 {
 	struct ds4t_gadget *g = v->front;
@@ -215,8 +215,8 @@ static void ds4t_gadget_input(struct ds4t_virtual *v, u8 *report, size_t len)
 	if (WARN_ON_ONCE(len > sizeof(g->in_next)))
 		return;
 
-	/* Interrupts are already off under v->lock: no flags to save. */
-	lockdep_assert_held(&v->lock);
+	/* Interrupts are already off under v->input_lock: no flags to save. */
+	lockdep_assert_held(&v->input_lock);
 	spin_lock(&g->lock);
 	memcpy(g->in_next, report, len);
 	g->in_next_len = len;
@@ -564,12 +564,12 @@ static void ds4t_gadget_unbind(struct usb_gadget *gadget)
 
 	ds4t_gadget_disable(g);
 	/*
-	 * input() runs entirely under the core's v->lock and checks
+	 * input() runs entirely under the core's v->input_lock and checks
 	 * configured, cleared above: taking that lock once means none is
 	 * still about to queue req_in when it is freed.
 	 */
-	spin_lock_irqsave(&g->v->lock, flags);
-	spin_unlock_irqrestore(&g->v->lock, flags);
+	spin_lock_irqsave(&g->v->input_lock, flags);
+	spin_unlock_irqrestore(&g->v->input_lock, flags);
 
 	usb_ep_dequeue(gadget->ep0, g->req0);
 	ds4t_gadget_free_all(g);

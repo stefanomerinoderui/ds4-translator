@@ -7,7 +7,7 @@
 //
 //   virtual-check --type 1|2 --mac XX:.. [--pad-mac XX:..] [--inject]
 //                 [--rumble] [--hidraw-rumble usb|bt] [--features ID,..]
-//                 [--usb] [--fail-nth N] [--hold SECONDS]
+//                 [--usb] [--fail-nth N] [--stress SECONDS] [--hold SECONDS]
 //   virtual-check --observe --name NAME [--hold SECONDS] [--watch]
 //
 // With --observe it touches nothing: it only reads the state of the gamepad
@@ -24,6 +24,12 @@
 // --fail-nth makes the Nth fault-injection point the create ioctl reaches fail
 // (failslab, a debug kernel's /proc/thread-self/fail-nth), and prints how many
 // were left: 0 means the failure was injected.
+// --stress, with --pad-mac, races the paths that share the virtual controller's
+// locks for SECONDS: injected input at about 1 kHz on top of the pad's own,
+// rumble writes and feature reads on its hidraw node, and following the pad
+// and then none, over and over. It prints "stress done ... errors=N" and
+// follows the pad again at the end; a lockdep or KASAN report in dmesg, or a
+// hang, is the failure it is after.
 // --pad-mac names the fake pad to follow (its HID id is found through sysfs);
 // without it nothing is followed and --inject sets the input instead. Dies, and
 // with it the virtual controller, on SIGTERM or when --hold runs out.
@@ -34,6 +40,7 @@
 #include <linux/hidraw.h>
 #include <linux/input.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -288,6 +295,94 @@ static void fill_injected(struct ds4t_feature *report)
 	report->data[9] = 0xCC;	// rz
 }
 
+struct stress {
+	int ctl;		// the control node
+	int raw;		// the virtual pad's hidraw node
+	int type;
+	volatile int stop;
+	unsigned long injected, rumbles, features, links;
+	unsigned long errors;
+};
+
+static void *stress_inject(void *arg)
+{
+	struct stress *s = arg;
+	struct ds4t_feature report;
+
+	fill_injected(&report);
+	while (!s->stop) {
+		if (ioctl(s->ctl, DS4T_IOC_CTL_INJECT, &report))
+			__atomic_add_fetch(&s->errors, 1, __ATOMIC_RELAXED);
+		else
+			s->injected++;
+		sleep_ms(1);
+	}
+	return NULL;
+}
+
+// Output (rumble) and feature requests take the core's state lock, which
+// input delivery must not hold them up on.
+static void *stress_output(void *arg)
+{
+	struct stress *s = arg;
+
+	while (!s->stop) {
+		if (hidraw_rumble(s->raw, s->type, s->rumbles & 1) > 0)
+			s->rumbles++;
+		else
+			__atomic_add_fetch(&s->errors, 1, __ATOMIC_RELAXED);
+
+		unsigned char buf[64] = { s->type == DS4T_VIRTUAL_DS4 ? 0x02 : 0x05 };
+
+		if (ioctl(s->raw, HIDIOCGFEATURE(sizeof(buf)), buf) > 0)
+			s->features++;
+		else
+			__atomic_add_fetch(&s->errors, 1, __ATOMIC_RELAXED);
+		sleep_ms(1);
+	}
+	return NULL;
+}
+
+// Follows the pad, then none (neutral input), then the pad again, while the
+// other threads run; returns non-zero if any link was refused.
+static int stress_run(struct stress *s, const char *hid_id, int seconds)
+{
+	struct ds4t_link none, pad;
+	pthread_t inject, output;
+	struct timespec start, now;
+
+	memset(&none, 0, sizeof(none));
+	memset(&pad, 0, sizeof(pad));
+	snprintf(pad.hid_id, sizeof(pad.hid_id), "%s", hid_id);
+	if (pthread_create(&inject, NULL, stress_inject, s))
+		return -1;
+	if (pthread_create(&output, NULL, stress_output, s)) {
+		s->stop = 1;
+		pthread_join(inject, NULL);
+		return -1;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &start);
+	do {
+		if (ioctl(s->ctl, DS4T_IOC_CTL_LINK_VIRTUAL, &none) ||
+		    ioctl(s->ctl, DS4T_IOC_CTL_LINK_VIRTUAL, &pad))
+			__atomic_add_fetch(&s->errors, 1, __ATOMIC_RELAXED);
+		else
+			s->links++;
+		sleep_ms(2);
+		clock_gettime(CLOCK_MONOTONIC, &now);
+	} while (!g_stop && now.tv_sec - start.tv_sec < seconds);
+	s->stop = 1;
+	pthread_join(inject, NULL);
+	pthread_join(output, NULL);
+	// The pad again, so what follows sees its input rather than neutral.
+	if (ioctl(s->ctl, DS4T_IOC_CTL_LINK_VIRTUAL, &pad))
+		s->errors++;
+	printf("stress done injected=%lu rumbles=%lu features=%lu links=%lu errors=%lu\n",
+	       s->injected, s->rumbles, s->features, s->links, s->errors);
+	fflush(stdout);
+	return s->errors ? -1 : 0;
+}
+
 int main(int argc, char **argv)
 {
 	struct ds4t_virtual_cfg cfg;
@@ -298,7 +393,7 @@ int main(int argc, char **argv)
 	const char *features = NULL;
 	char usb_name[160];
 	int usb = 0;
-	int fail_nth = 0, ret, err;
+	int fail_nth = 0, stress = 0, ret, err;
 	char path[64];
 
 	for (int i = 1; i < argc; i++) {
@@ -318,6 +413,8 @@ int main(int argc, char **argv)
 			features = argv[++i];
 		else if (!strcmp(argv[i], "--fail-nth") && i + 1 < argc)
 			fail_nth = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--stress") && i + 1 < argc)
+			stress = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--usb"))
 			usb = 1;
 		else if (!strcmp(argv[i], "--watch"))
@@ -332,6 +429,8 @@ int main(int argc, char **argv)
 			goto usage;
 	}
 	if (!observe && (!type || !mac))
+		goto usage;
+	if (stress && !pad_mac)
 		goto usage;
 
 	signal(SIGTERM, on_signal);
@@ -434,6 +533,17 @@ int main(int argc, char **argv)
 			close(raw);
 	}
 
+	if (stress) {
+		struct stress s = { .ctl = fd, .raw = open_hidraw_by_mac(mac), .type = type };
+
+		if (s.raw < 0) {
+			printf("no hidraw node for the virtual pad\n");
+			return 1;
+		}
+		stress_run(&s, cfg.hid_id, stress);
+		close(s.raw);
+	}
+
 	if (features) {
 		int raw = open_hidraw_by_mac(mac);
 
@@ -454,7 +564,7 @@ int main(int argc, char **argv)
 usage:
 	fprintf(stderr, "usage: virtual-check --type 1|2 --mac MAC [--pad-mac MAC] "
 			"[--inject] [--rumble] [--hidraw-rumble usb|bt] [--features ID,..] [--usb] "
-			"[--hold S]\n"
+			"[--stress S] [--hold S]\n"
 			"       virtual-check --observe --name NAME [--hold S] [--watch]\n");
 	return 2;
 }
