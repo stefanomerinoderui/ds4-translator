@@ -1,5 +1,6 @@
-// Unit tests for src/translate.cpp: controller types, CRC32, battery
-// re-encoding and the Xbox 360 / GIP report builders.
+// Unit tests for src/translate.cpp (controller types, the Xbox 360 / GIP
+// report builders) and the CRC32, battery and calibration helpers the daemon
+// shares with the kernel module (kernel/ds4t-translate.c).
 #include <gtest/gtest.h>
 
 #include <cstring>
@@ -76,53 +77,53 @@ TEST(Crc32, MatchesReferenceVectors) {
     // Reference values computed independently with zlib's crc32 over
     // {seed} + data.
     const uint8_t data[] = {1, 2, 3};
-    EXPECT_EQ(calculate_crc32(0xA2, data, sizeof(data)), 0x6CDB579Du);
-    EXPECT_EQ(calculate_crc32(0xA1, nullptr, 0), 0x73D37CF3u);
+    EXPECT_EQ(ds4t_crc32(0xA2, data, sizeof(data)), 0x6CDB579Du);
+    EXPECT_EQ(ds4t_crc32(0xA1, nullptr, 0), 0x73D37CF3u);
 }
 
 TEST(Crc32, SeedChangesResult) {
     const uint8_t data[] = {0xDE, 0xAD, 0xBE, 0xEF};
-    EXPECT_NE(calculate_crc32(0xA1, data, sizeof(data)), calculate_crc32(0xA2, data, sizeof(data)));
+    EXPECT_NE(ds4t_crc32(0xA1, data, sizeof(data)), ds4t_crc32(0xA2, data, sizeof(data)));
 }
 
 TEST(Crc32, SingleBitFlipChangesResult) {
     uint8_t data[8] = {};
-    const uint32_t before = calculate_crc32(0xA2, data, sizeof(data));
+    const uint32_t before = ds4t_crc32(0xA2, data, sizeof(data));
     data[5] ^= 0x01;
-    EXPECT_NE(calculate_crc32(0xA2, data, sizeof(data)), before);
+    EXPECT_NE(ds4t_crc32(0xA2, data, sizeof(data)), before);
 }
 
 // ------------------------------------------------------------------- battery
 
 TEST(Battery, WiredFullSentinelAndCharging) {
     int percent = 0;
-    BatteryState state = BATTERY_DISCHARGING;
-    decode_ds4_battery(0x10 | 11, percent, state); // cable + out-of-range level
+    ds4t_battery_state state = DS4T_BATTERY_DISCHARGING;
+    ds4t_decode_ds4_battery(0x10 | 11, &percent, &state); // cable + out-of-range level
     EXPECT_EQ(percent, 100);
-    EXPECT_EQ(state, BATTERY_FULL);
+    EXPECT_EQ(state, DS4T_BATTERY_FULL);
 
-    decode_ds4_battery(0x10 | 4, percent, state);
+    ds4t_decode_ds4_battery(0x10 | 4, &percent, &state);
     EXPECT_EQ(percent, 40);
-    EXPECT_EQ(state, BATTERY_CHARGING);
+    EXPECT_EQ(state, DS4T_BATTERY_CHARGING);
 }
 
 TEST(Battery, WirelessLevelsAreCapped) {
     int percent = 0;
-    BatteryState state = BATTERY_FULL;
-    decode_ds4_battery(0, percent, state);
+    ds4t_battery_state state = DS4T_BATTERY_FULL;
+    ds4t_decode_ds4_battery(0, &percent, &state);
     EXPECT_EQ(percent, 10);
-    EXPECT_EQ(state, BATTERY_DISCHARGING);
-    decode_ds4_battery(8, percent, state);
+    EXPECT_EQ(state, DS4T_BATTERY_DISCHARGING);
+    ds4t_decode_ds4_battery(8, &percent, &state);
     EXPECT_EQ(percent, 90);
-    decode_ds4_battery(15, percent, state);
+    ds4t_decode_ds4_battery(15, &percent, &state);
     EXPECT_EQ(percent, 100);
 }
 
 TEST(Battery, DualSenseEncoding) {
-    EXPECT_EQ(encode_dualsense_battery(100, BATTERY_FULL), 0x29); // level = (percent - 5) / 10
-    EXPECT_EQ(encode_dualsense_battery(50, BATTERY_CHARGING), 0x14);
-    EXPECT_EQ(encode_dualsense_battery(0, BATTERY_DISCHARGING), 0x00); // clamped, not negative
-    EXPECT_EQ(encode_dualsense_battery(500, BATTERY_DISCHARGING), 0x0A); // clamped to level 10
+    EXPECT_EQ(ds4t_encode_dualsense_battery(100, DS4T_BATTERY_FULL), 0x29); // level = (percent - 5) / 10
+    EXPECT_EQ(ds4t_encode_dualsense_battery(50, DS4T_BATTERY_CHARGING), 0x14);
+    EXPECT_EQ(ds4t_encode_dualsense_battery(0, DS4T_BATTERY_DISCHARGING), 0x00); // clamped, not negative
+    EXPECT_EQ(ds4t_encode_dualsense_battery(500, DS4T_BATTERY_DISCHARGING), 0x0A); // clamped to level 10
 }
 
 // --------------------------------------------------------------- Xbox helpers
@@ -259,8 +260,9 @@ TEST(GipReport, UnusedBytesAreZeroed) {
 
 TEST(BtBasicReport, MapsSticksButtonsAndTriggers) {
     const uint8_t report[BT_BASIC_REPORT_SIZE] = {0x01, 10, 20, 30, 40, 0x58, 0xA1, 0x03, 200, 100};
-    dualshock4_input_report_common c;
-    ASSERT_TRUE(parse_bt_basic_input_report(report, sizeof(report), c));
+    ds4t_input in;
+    ASSERT_TRUE(parse_bt_basic_input_report(report, sizeof(report), in));
+    const dualshock4_input_report_common c = input_common(in);
     EXPECT_EQ(c.x, 10);
     EXPECT_EQ(c.y, 20);
     EXPECT_EQ(c.rx, 30);
@@ -272,51 +274,16 @@ TEST(BtBasicReport, MapsSticksButtonsAndTriggers) {
     EXPECT_EQ(c.rz, 100);
     EXPECT_EQ(c.gyro[0], 0);
     EXPECT_EQ(c.status[0], 0);
+    EXPECT_EQ(in.num_touch, 0);
 }
 
 TEST(BtBasicReport, RejectsWrongIdOrLength) {
     uint8_t report[BT_BASIC_REPORT_SIZE] = {0x01};
-    dualshock4_input_report_common c;
-    EXPECT_FALSE(parse_bt_basic_input_report(report, BT_BASIC_REPORT_SIZE - 1, c));
-    EXPECT_FALSE(parse_bt_basic_input_report(report, BT_BASIC_REPORT_SIZE + 1, c));
+    ds4t_input in;
+    EXPECT_FALSE(parse_bt_basic_input_report(report, BT_BASIC_REPORT_SIZE - 1, in));
+    EXPECT_FALSE(parse_bt_basic_input_report(report, BT_BASIC_REPORT_SIZE + 1, in));
     report[0] = 0x11;
-    EXPECT_FALSE(parse_bt_basic_input_report(report, BT_BASIC_REPORT_SIZE, c));
-}
-
-// --------------------------------------------------------------- touch packets
-
-namespace {
-void fill_touch(dualshock4_touch_report in[4]) {
-    std::memset(in, 0, 4 * sizeof(in[0]));
-    for (int i = 0; i < 4; ++i) {
-        in[i].timestamp = static_cast<uint8_t>(i + 1);
-    }
-}
-} // namespace
-
-TEST(SelectUsbTouchReports, FourPacketsKeepsNewestThree) {
-    dualshock4_touch_report in[4], out[3];
-    fill_touch(in);
-    ASSERT_EQ(select_usb_touch_reports(4, in, out), 3u);
-    EXPECT_EQ(out[0].timestamp, 2);
-    EXPECT_EQ(out[1].timestamp, 3);
-    EXPECT_EQ(out[2].timestamp, 4);
-}
-
-TEST(SelectUsbTouchReports, FewerThanThreeAreCopiedInOrder) {
-    dualshock4_touch_report in[4], out[3];
-    fill_touch(in);
-    ASSERT_EQ(select_usb_touch_reports(2, in, out), 2u);
-    EXPECT_EQ(out[0].timestamp, 1);
-    EXPECT_EQ(out[1].timestamp, 2);
-    EXPECT_EQ(select_usb_touch_reports(0, in, out), 0u);
-}
-
-TEST(SelectUsbTouchReports, OversizedCountIsClampedToFour) {
-    dualshock4_touch_report in[4], out[3];
-    fill_touch(in);
-    ASSERT_EQ(select_usb_touch_reports(200, in, out), 3u);
-    EXPECT_EQ(out[2].timestamp, 4);
+    EXPECT_FALSE(parse_bt_basic_input_report(report, BT_BASIC_REPORT_SIZE, in));
 }
 
 // -------------------------------------------------------------- firmware info
@@ -357,59 +324,6 @@ TEST(Firmware, DescribesDateTimeAndVersions) {
               "Sep  2 2020 14:45:10, hw 0x0100.5438, fw 0x00000004.2033");
 }
 
-// ------------------------------------------------------------- output reports
-
-namespace {
-Ds4Output sample_output() {
-    Ds4Output o;
-    o.motor_left = 11;
-    o.motor_right = 22;
-    o.r = 1;
-    o.g = 2;
-    o.b = 3;
-    o.flash_on = 40;
-    o.flash_off = 50;
-    return o;
-}
-} // namespace
-
-TEST(Ds4OutputReport, UsbLayoutCarriesMotorsColourAndFlash) {
-    uint8_t buf[DS4_BT_OUTPUT_SIZE];
-    ASSERT_EQ(build_ds4_output_report(false, sample_output(), buf), DS4_USB_OUTPUT_SIZE);
-    EXPECT_EQ(buf[0], 0x05);
-    EXPECT_EQ(buf[1], 0x07);
-    EXPECT_EQ(buf[4], 22); // right
-    EXPECT_EQ(buf[5], 11); // left
-    EXPECT_EQ(buf[6], 1);
-    EXPECT_EQ(buf[7], 2);
-    EXPECT_EQ(buf[8], 3);
-    EXPECT_EQ(buf[9], 40);
-    EXPECT_EQ(buf[10], 50);
-}
-
-TEST(Ds4OutputReport, BluetoothLayoutCarriesFlashAndValidCrc) {
-    uint8_t buf[DS4_BT_OUTPUT_SIZE];
-    ASSERT_EQ(build_ds4_output_report(true, sample_output(), buf), DS4_BT_OUTPUT_SIZE);
-    EXPECT_EQ(buf[0], 0x11);
-    EXPECT_EQ(buf[1], 0xC0);
-    EXPECT_EQ(buf[3], 0x07);
-    EXPECT_EQ(buf[6], 22);
-    EXPECT_EQ(buf[7], 11);
-    EXPECT_EQ(buf[8], 1);
-    EXPECT_EQ(buf[10], 3);
-    EXPECT_EQ(buf[11], 40);
-    EXPECT_EQ(buf[12], 50);
-    const uint32_t crc = buf[74] | (buf[75] << 8) | (buf[76] << 16) | (static_cast<uint32_t>(buf[77]) << 24);
-    EXPECT_EQ(crc, calculate_crc32(0xA2, buf, 74));
-}
-
-TEST(Ds4OutputReport, DefaultIsSteadyLight) {
-    uint8_t buf[DS4_BT_OUTPUT_SIZE];
-    build_ds4_output_report(true, Ds4Output{}, buf);
-    EXPECT_EQ(buf[11], 0);
-    EXPECT_EQ(buf[12], 0);
-}
-
 // ---------------------------------------------------------------- pairing info
 
 TEST(PairingInfo, MacIsReadByteReversed) {
@@ -429,42 +343,42 @@ namespace {
 
 // 36 calibration bytes where every byte is its own index, so a moved byte is
 // visible in the output.
-void fill_payload(uint8_t payload[DS4_CALIBRATION_SIZE]) {
-    for (size_t i = 0; i < DS4_CALIBRATION_SIZE; ++i) payload[i] = (uint8_t)(0x10 + i);
+void fill_payload(uint8_t payload[DS4T_CALIBRATION_SIZE]) {
+    for (size_t i = 0; i < DS4T_CALIBRATION_SIZE; ++i) payload[i] = (uint8_t)(0x10 + i);
 }
 
-std::vector<uint8_t> bluetooth_calibration_report(const uint8_t payload[DS4_CALIBRATION_SIZE]) {
+std::vector<uint8_t> bluetooth_calibration_report(const uint8_t payload[DS4T_CALIBRATION_SIZE]) {
     std::vector<uint8_t> report(41);
     report[0] = 0x05;
-    std::memcpy(&report[1], payload, DS4_CALIBRATION_SIZE);
-    const uint32_t crc = calculate_crc32(0xA3, report.data(), 37);
+    std::memcpy(&report[1], payload, DS4T_CALIBRATION_SIZE);
+    const uint32_t crc = ds4t_crc32(0xA3, report.data(), 37);
     for (int i = 0; i < 4; ++i) report[37 + i] = (uint8_t)(crc >> (8 * i));
     return report;
 }
 
 TEST(Ds4Calibration, UsbReportIsCopiedUnchanged) {
-    uint8_t payload[DS4_CALIBRATION_SIZE];
+    uint8_t payload[DS4T_CALIBRATION_SIZE];
     fill_payload(payload);
     std::vector<uint8_t> report(37);
     report[0] = 0x02;
     std::memcpy(&report[1], payload, sizeof(payload));
 
-    uint8_t out[DS4_CALIBRATION_SIZE] = {};
-    ASSERT_TRUE(ds4_calibration_to_usb_layout(report.data(), report.size(), out));
+    uint8_t out[DS4T_CALIBRATION_SIZE] = {};
+    ASSERT_EQ(0, ds4t_calibration_to_usb_layout(report.data(), report.size(), out));
     EXPECT_EQ(0, std::memcmp(out, payload, sizeof(payload)));
 }
 
 TEST(Ds4Calibration, BluetoothGyroWordsAreReorderedToTheUsbLayout) {
-    uint8_t payload[DS4_CALIBRATION_SIZE];
+    uint8_t payload[DS4T_CALIBRATION_SIZE];
     fill_payload(payload);
     const auto report = bluetooth_calibration_report(payload);
 
-    uint8_t out[DS4_CALIBRATION_SIZE] = {};
-    ASSERT_TRUE(ds4_calibration_to_usb_layout(report.data(), report.size(), out));
+    uint8_t out[DS4T_CALIBRATION_SIZE] = {};
+    ASSERT_EQ(0, ds4t_calibration_to_usb_layout(report.data(), report.size(), out));
 
     // The biases and everything after the gyro block do not move.
     EXPECT_EQ(0, std::memcmp(out, payload, 6));
-    EXPECT_EQ(0, std::memcmp(out + 18, payload + 18, DS4_CALIBRATION_SIZE - 18));
+    EXPECT_EQ(0, std::memcmp(out + 18, payload + 18, DS4T_CALIBRATION_SIZE - 18));
     // Bluetooth words (p+, p-, y+, y-, r+, r-) become USB (p+, y+, r+, p-, y-, r-).
     const size_t bt_word_for_usb_word[6] = {0, 2, 4, 1, 3, 5};
     for (size_t usb_word = 0; usb_word < 6; ++usb_word) {
@@ -474,26 +388,26 @@ TEST(Ds4Calibration, BluetoothGyroWordsAreReorderedToTheUsbLayout) {
 }
 
 TEST(Ds4Calibration, BluetoothReportWithABadCrcIsRejected) {
-    uint8_t payload[DS4_CALIBRATION_SIZE];
+    uint8_t payload[DS4T_CALIBRATION_SIZE];
     fill_payload(payload);
     auto report = bluetooth_calibration_report(payload);
     report[10] ^= 0xFF;
 
-    uint8_t out[DS4_CALIBRATION_SIZE] = {0xEE};
-    EXPECT_FALSE(ds4_calibration_to_usb_layout(report.data(), report.size(), out));
+    uint8_t out[DS4T_CALIBRATION_SIZE] = {0xEE};
+    EXPECT_EQ(-1, ds4t_calibration_to_usb_layout(report.data(), report.size(), out));
     EXPECT_EQ(0xEE, out[0]); // untouched on failure
 }
 
 TEST(Ds4Calibration, WrongIdsAndSizesAreRejected) {
     std::vector<uint8_t> report(41, 0);
-    uint8_t out[DS4_CALIBRATION_SIZE];
-    EXPECT_FALSE(ds4_calibration_to_usb_layout(nullptr, 37, out));
-    EXPECT_FALSE(ds4_calibration_to_usb_layout(report.data(), 37, out));  // id 0x00, not 0x02
+    uint8_t out[DS4T_CALIBRATION_SIZE];
+    EXPECT_EQ(-1, ds4t_calibration_to_usb_layout(nullptr, 37, out));
+    EXPECT_EQ(-1, ds4t_calibration_to_usb_layout(report.data(), 37, out));  // id 0x00, not 0x02
     report[0] = 0x02;
-    EXPECT_FALSE(ds4_calibration_to_usb_layout(report.data(), 41, out));  // USB id, BT size
-    EXPECT_FALSE(ds4_calibration_to_usb_layout(report.data(), 36, out));  // short
+    EXPECT_EQ(-1, ds4t_calibration_to_usb_layout(report.data(), 41, out));  // USB id, BT size
+    EXPECT_EQ(-1, ds4t_calibration_to_usb_layout(report.data(), 36, out));  // short
     report[0] = 0x05;
-    EXPECT_FALSE(ds4_calibration_to_usb_layout(report.data(), 37, out));  // BT id, USB size
+    EXPECT_EQ(-1, ds4t_calibration_to_usb_layout(report.data(), 37, out));  // BT id, USB size
 }
 
 } // namespace

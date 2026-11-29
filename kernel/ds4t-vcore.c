@@ -10,7 +10,6 @@
  * pad answers itself.
  */
 
-#include <linux/crc32.h>
 #include <linux/delay.h>
 #include <linux/hid.h>
 #include <linux/jiffies.h>
@@ -18,7 +17,6 @@
 #include <linux/rcupdate.h>
 #include <linux/slab.h>
 #include <linux/string.h>
-#include <linux/unaligned.h>
 #include <linux/workqueue.h>
 
 #include "ds4t-internal.h"
@@ -35,61 +33,7 @@
 static struct ds4t_virtual __rcu *ds4t_virt;
 static DEFINE_MUTEX(ds4t_virt_mutex);	/* create/destroy */
 
-/* Default IMU calibration when the followed pad has none (feature 0x02). */
-static const u8 ds4_default_calibration[DS4T_CALIBRATION_SIZE] = {
-	0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	0x00, 0x04, 0x00, 0xfc, 0x00, 0x04,
-	0x00, 0xfc, 0x00, 0x04, 0x00, 0xfc,
-	0x00, 0x04, 0x00, 0x04, 0x00, 0x20,
-	0x00, 0xe0, 0x00, 0x20, 0x00, 0xe0,
-	0x00, 0x20, 0x00, 0xe0, 0x00, 0x00,
-};
-
-/* Host Bluetooth identity that follows the MAC in the pairing report. */
-static const u8 ds4_pairing_host[9] = {
-	0x08, 0x25, 0x00, 0x1e, 0x00, 0xee, 0x74, 0xd0, 0xbc
-};
-
-static const u8 dualsense_calibration[41] = {
-	0x05,
-	0xff, 0xfc, 0xff, 0xfe, 0xff, 0x83, 0x22, 0x78,
-	0xdd, 0x92, 0x22, 0x5f, 0xdd, 0x95, 0x22, 0x6d,
-	0xdd, 0x1c, 0x02, 0x1c, 0x02, 0xf2, 0x1f, 0xed,
-	0xdf, 0xe3, 0x20, 0xda, 0xe0, 0xee, 0x1f, 0xdf,
-	0xdf, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-};
-
-static const u8 dualsense_firmware[64] = {
-	0x20,
-	0x4a, 0x75, 0x6e, 0x20, 0x31, 0x39, 0x20, 0x32, 0x30, 0x32, 0x33,
-	0x31, 0x34, 0x3a, 0x34, 0x37, 0x3a, 0x33, 0x34,
-	0x03, 0x00, 0x44, 0x00, 0x08, 0x02, 0x00, 0x01,
-	0x36, 0x00, 0x00, 0x01, 0xc1, 0xc8, 0x00, 0x00,
-	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	0x00, 0x00, 0x54, 0x01, 0x00, 0x00, 0x14, 0x00,
-	0x00, 0x00, 0x0b, 0x00, 0x01, 0x00, 0x06, 0x00,
-	0x00, 0x00, 0x00, 0x00,
-};
-
 /* ---------------------------------------------------------------- features */
-
-static void ds4_calibration_report(struct ds4t_virtual *v, u8 reportnum,
-				   u8 *buf)
-{
-	u8 cal[DS4T_CALIBRATION_SIZE];
-	struct ds4t_pad *pad;
-	unsigned long flags;
-
-	memcpy(cal, ds4_default_calibration, sizeof(cal));
-	spin_lock_irqsave(&v->lock, flags);
-	pad = v->src;
-	if (pad && pad->calib_len)
-		ds4t_calibration_to_usb_layout(pad->calib, pad->calib_len, cal);
-	spin_unlock_irqrestore(&v->lock, flags);
-
-	buf[0] = reportnum;
-	memcpy(buf + 1, cal, sizeof(cal));
-}
 
 /*
  * Fills buf with a feature report the core builds; returns its size, -ENOENT
@@ -99,70 +43,28 @@ static void ds4_calibration_report(struct ds4t_virtual *v, u8 reportnum,
 static int ds4t_virt_feature(struct ds4t_virtual *v, u8 reportnum, u8 *buf,
 			     size_t len)
 {
-	u8 report[64] = { };
+	const bool dualsense = v->type != DS4T_VIRTUAL_DS4;
+	u8 cal[DS4T_CALIBRATION_SIZE];
+	bool have_cal = false;
+	u8 report[DS4T_FEATURE_MAX];
+	struct ds4t_pad *pad;
+	unsigned long flags;
 	size_t size;
 
-	if (v->type == DS4T_VIRTUAL_DS4) {
-		switch (reportnum) {
-		case 0x02:
-		case 0x25:
-			size = 1 + DS4T_CALIBRATION_SIZE;
-			ds4_calibration_report(v, reportnum, report);
-			break;
-		case 0x10:
-		case 0x12:
-			size = 16;
-			report[0] = reportnum;
-			memcpy(report + 1, v->mac_le, sizeof(v->mac_le));
-			memcpy(report + 7, ds4_pairing_host,
-			       sizeof(ds4_pairing_host));
-			break;
-		case 0x31:
-		case 0xa3:
-			/*
-			 * Build dates, then hardware and firmware versions. Some
-			 * titles reject an all-zero version as not a real pad.
-			 */
-			size = 49;
-			report[0] = reportnum;
-			memcpy(report + 1, "Mar 25 2016", 11);
-			memcpy(report + 17, "12:00:00", 8);
-			report[34] = 0x01;
-			report[35] = 0x38;
-			report[36] = 0x54;
-			report[37] = 0x01;
-			report[41] = 0x33;
-			report[42] = 0x20;
-			break;
-		default:
-			return -ENOENT;	/* asked of the pad itself */
-		}
-	} else {
-		switch (reportnum) {
-		case 0x05:
-			size = sizeof(dualsense_calibration);
-			memcpy(report, dualsense_calibration, size);
-			break;
-		case 0x20:
-			size = sizeof(dualsense_firmware);
-			memcpy(report, dualsense_firmware, size);
-			break;
-		case 0x09:
-			size = 20;
-			report[0] = reportnum;
-			memcpy(report + 1, v->mac_le, sizeof(v->mac_le));
-			report[7] = 0x08;
-			report[8] = 0x25;
-			report[10] = 0x1e;
-			report[12] = 0xee;
-			report[13] = 0x74;
-			report[14] = 0xd0;
-			report[15] = 0xbc;
-			break;
-		default:
-			return -EPIPE;
-		}
+	if (!dualsense && (reportnum == 0x02 || reportnum == 0x25)) {
+		spin_lock_irqsave(&v->lock, flags);
+		pad = v->src;
+		if (pad && pad->calib_len)
+			have_cal = !ds4t_calibration_to_usb_layout(pad->calib,
+								   pad->calib_len,
+								   cal);
+		spin_unlock_irqrestore(&v->lock, flags);
 	}
+
+	size = ds4t_build_feature(dualsense, reportnum, v->mac_le,
+				  have_cal ? cal : NULL, report);
+	if (!size)
+		return dualsense ? -EPIPE : -ENOENT;
 
 	size = min(size, len);
 	memcpy(buf, report, size);
@@ -344,82 +246,20 @@ int ds4t_vcore_get_feature_sync(struct ds4t_virtual *v, u8 reportnum, u8 *buf,
 /* ------------------------------------------------------------------ output */
 
 /*
- * The LED colour hid-playstation pushes right after probe is its own default
- * (a player-slot colour), not something a game asked for: drop that one.
- */
-static bool ds4t_virt_take_led(struct ds4t_virtual *v)
-{
-	if (!v->skip_next_led)
-		return true;
-	v->skip_next_led = false;
-	return false;
-}
-
-/*
  * Updates the rumble and LED state from an output report hid-playstation
- * built. Returns whether anything the pad shows changed.
+ * built. The LED colour it pushes right after probe is its own default (a
+ * player-slot colour), not something a game asked for: skip_next_led drops
+ * that one. Returns whether anything the pad shows changed.
  */
 static bool ds4t_virt_parse_output(struct ds4t_virtual *v, const u8 *data,
 				   size_t len)
 {
-	struct ds4t_output req = {
-		.motor_left = v->out.motor_left,
-		.motor_right = v->out.motor_right,
-		.red = v->out.red,
-		.green = v->out.green,
-		.blue = v->out.blue,
-	};
-	struct ds4t_out_state next = v->out;
+	struct ds4t_output req = v->out;
 	unsigned int found;
 
 	found = ds4t_parse_output(v->type == DS4T_VIRTUAL_DUALSENSE, data, len,
 				  &req);
-	if (found & DS4T_OUT_RUMBLE) {
-		next.motor_left = req.motor_left;
-		next.motor_right = req.motor_right;
-	}
-	if ((found & DS4T_OUT_LED) && ds4t_virt_take_led(v)) {
-		next.red = req.red;
-		next.green = req.green;
-		next.blue = req.blue;
-	}
-
-	if (!memcmp(&next, &v->out, sizeof(next)))
-		return false;
-	v->out = next;
-	return true;
-}
-
-/* Builds the pad's own output report from the current state. */
-static int ds4t_virt_build_pad_output(struct hid_device *pad_hdev,
-				      const struct ds4t_out_state *out, u8 *buf)
-{
-	if (pad_hdev->bus == BUS_BLUETOOTH) {
-		u32 crc;
-
-		memset(buf, 0, 78);
-		buf[0] = 0x11;
-		buf[1] = 0xC0;		/* hw control: HID | CRC32 */
-		buf[3] = 0x07;		/* valid: motor | LED | LED blink */
-		buf[6] = out->motor_right;
-		buf[7] = out->motor_left;
-		buf[8] = out->red;
-		buf[9] = out->green;
-		buf[10] = out->blue;
-		crc = ds4t_crc32(0xA2, buf, 74);
-		put_unaligned_le32(crc, buf + 74);
-		return 78;
-	}
-
-	memset(buf, 0, 32);
-	buf[0] = 0x05;
-	buf[1] = 0x07;			/* valid: motor | LED | LED blink */
-	buf[4] = out->motor_right;
-	buf[5] = out->motor_left;
-	buf[6] = out->red;
-	buf[7] = out->green;
-	buf[8] = out->blue;
-	return 32;
+	return ds4t_merge_output(found, &req, &v->skip_next_led, &v->out);
 }
 
 static void ds4t_virt_output_workfn(struct work_struct *work)
@@ -427,9 +267,9 @@ static void ds4t_virt_output_workfn(struct work_struct *work)
 	struct ds4t_virtual *v = container_of(to_delayed_work(work),
 					      struct ds4t_virtual, output_work);
 	struct ds4t_pad *pad;
-	struct ds4t_out_state out;
-	u8 buf[DS4T_MAX_REPORT];
-	int len;
+	struct ds4t_output out;
+	u8 buf[DS4T_PAD_OUTPUT_MAX];
+	size_t len;
 
 	spin_lock_irq(&v->lock);
 	pad = v->src;
@@ -443,7 +283,8 @@ static void ds4t_virt_output_workfn(struct work_struct *work)
 
 	down_read(&pad->exist_lock);
 	if (pad->exist) {
-		len = ds4t_virt_build_pad_output(pad->hdev, &out, buf);
+		len = ds4t_build_pad_output(pad->hdev->bus == BUS_BLUETOOTH,
+					    &out, buf);
 		hid_hw_output_report(pad->hdev, buf, len);
 	}
 	up_read(&pad->exist_lock);

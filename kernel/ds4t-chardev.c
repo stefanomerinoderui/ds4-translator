@@ -109,13 +109,21 @@ struct ds4t_pad *ds4t_pad_find(const char *hid_id)
 void ds4t_pad_report(struct ds4t_pad *pad, const u8 *data, int size)
 {
 	unsigned long flags;
+	bool opened;
 
 	spin_lock_irqsave(&pad->lock, flags);
 	ds4t_ring_push(&pad->dbg, data, size);
-	/* Reports are state snapshots: when nobody reads, keep the newest. */
-	ds4t_ring_push(&pad->queue, data, size);
+	/*
+	 * Reports are state snapshots: when nobody reads, keep the newest.
+	 * Closed, nothing is queued at all, as open() discards the queue.
+	 */
+	opened = pad->opened;
+	if (opened)
+		ds4t_ring_push(&pad->queue, data, size);
 	spin_unlock_irqrestore(&pad->lock, flags);
-	wake_up_interruptible(&pad->wait);
+	/* Keyed, so a poller not asking for POLLIN is not woken per report. */
+	if (opened)
+		wake_up_interruptible_poll(&pad->wait, EPOLLIN | EPOLLRDNORM);
 }
 
 static int ds4t_open(struct inode *inode, struct file *file)

@@ -50,11 +50,6 @@ struct ds4t_vfront_ops {
 	struct module *owner;
 };
 
-struct ds4t_out_state {
-	u8 motor_left, motor_right;
-	u8 red, green, blue;
-};
-
 struct ds4t_virtual {
 	const struct ds4t_vfront_ops *ops;
 	void *front;		/* the frontend's own state */
@@ -70,7 +65,7 @@ struct ds4t_virtual {
 	u8 inbuf[DS4T_VIRT_REPORT_SIZE];
 	struct ds4t_fcache *fcache;	/* NULL until read, or for a BT pad */
 
-	struct ds4t_out_state out;
+	struct ds4t_output out;
 	/* hid-playstation pushes a default LED colour at probe; drop that one. */
 	bool skip_next_led;
 	unsigned long last_sent;

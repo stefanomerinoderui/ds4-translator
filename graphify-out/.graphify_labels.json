@@ -8,6 +8,5 @@
   "15": "UI IPC client",
   "16": "libudev stub tests",
   "19": "USB HID transport (libusb)",
-  "23": "Bluetooth output pacer",
   "24": "AppController (UI)"
 }

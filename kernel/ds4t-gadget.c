@@ -210,13 +210,14 @@ static void ds4t_gadget_in_complete(struct usb_ep *ep, struct usb_request *req)
 static void ds4t_gadget_input(struct ds4t_virtual *v, u8 *report, size_t len)
 {
 	struct ds4t_gadget *g = v->front;
-	unsigned long flags;
 	bool send;
 
 	if (WARN_ON_ONCE(len > sizeof(g->in_next)))
 		return;
 
-	spin_lock_irqsave(&g->lock, flags);
+	/* Interrupts are already off under v->lock: no flags to save. */
+	lockdep_assert_held(&v->lock);
+	spin_lock(&g->lock);
 	memcpy(g->in_next, report, len);
 	g->in_next_len = len;
 	send = g->configured && !g->in_busy;
@@ -224,7 +225,7 @@ static void ds4t_gadget_input(struct ds4t_virtual *v, u8 *report, size_t len)
 		ds4t_gadget_take_next(g);
 	else
 		g->in_pending = g->configured;
-	spin_unlock_irqrestore(&g->lock, flags);
+	spin_unlock(&g->lock);
 
 	if (send)
 		ds4t_gadget_queue_in(g);

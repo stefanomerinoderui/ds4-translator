@@ -1,5 +1,8 @@
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- glibc feature-test macro (pthread_timedjoin_np), not user code
+#define _GNU_SOURCE
 #include "functionfs-backend.h"
 #include "descriptors.h"
+#include "../kernel/ds4t-translate.h"
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -11,6 +14,7 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <signal.h>
+#include <time.h>
 #include <linux/usb/ch9.h>
 #include <linux/usb/functionfs.h>
 
@@ -25,12 +29,6 @@ static void dummy_signal_handler(int sig) {
     (void)sig; // Just to interrupt a blocking read()/write()
 }
 
-extern int phy_fd;
-extern bool is_bluetooth;
-extern uint8_t cur_motor_left, cur_motor_right;
-extern uint8_t cur_r, cur_g, cur_b;
-extern uint8_t cur_flash_on, cur_flash_off;
-extern bool g_suppress_next_led_update; // see its doc comment in main.cpp
 
 #define GADGET_DIR "/sys/kernel/config/usb_gadget/ds4translatorffs"
 #define FUNCTION_NAME "ds4emu0"
@@ -77,7 +75,7 @@ void functionfs_set_ds4_firmware(const uint8_t report[49]) {
 }
 
 static pthread_mutex_t calibration_mutex = PTHREAD_MUTEX_INITIALIZER;
-static uint8_t physical_calibration[36];
+static uint8_t physical_calibration[DS4T_CALIBRATION_SIZE];
 static bool physical_calibration_valid;
 
 void functionfs_set_calibration(const uint8_t cal[36]) {
@@ -87,103 +85,36 @@ void functionfs_set_calibration(const uint8_t cal[36]) {
     pthread_mutex_unlock(&calibration_mutex);
 }
 
-// Same data tables raw-gadget-backend.c's/hidg-backend.c's/main.cpp's
-// GET_REPORT cases answer with -- see hidg-backend.c's build_feature_report()
-// doc comment for why this isn't shared via a header.
-static size_t build_feature_report(int target_type, uint8_t rnum, uint8_t *out) {
-    memset(out, 0, 64);
+// Feature reports the emulated pad answers itself, from the tables the
+// kernel module and the uhid path share (kernel/ds4t-translate.c).
+static size_t build_feature_report(int target_type, uint8_t rnum, uint8_t out[DS4T_FEATURE_MAX]) {
     if (is_vendor_target(target_type)) return 0; // no HID feature reports
-    bool is_ds4 = (target_type == FFS_TARGET_DS4);
-    if (is_ds4) {
-        if (rnum == 0x02 || rnum == 0x25) {
+    if (target_type == FFS_TARGET_DS4 && (rnum == 0x31 || rnum == 0xa3)) {
+        // The physical pad's own version report, when it has given one.
+        pthread_mutex_lock(&firmware_mutex);
+        const bool have_fw = have_real_firmware;
+        if (have_fw) {
+            memset(out, 0, DS4T_FEATURE_MAX);
+            memcpy(out, real_firmware, sizeof(real_firmware));
             out[0] = rnum;
-            static const uint8_t ds4_cal[36] = {
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x04, 0x00, 0xfc, 0x00, 0x04,
-                0x00, 0xfc, 0x00, 0x04, 0x00, 0xfc,
-                0x00, 0x04, 0x00, 0x04, 0x00, 0x20,
-                0x00, 0xe0, 0x00, 0x20, 0x00, 0xe0,
-                0x00, 0x20, 0x00, 0xe0, 0x00, 0x00
-            };
-            pthread_mutex_lock(&calibration_mutex);
-            if (physical_calibration_valid) {
-                memcpy(&out[1], physical_calibration, 36);
-            } else {
-                memcpy(&out[1], ds4_cal, 36);
-            }
-            pthread_mutex_unlock(&calibration_mutex);
-            return 37;
-        } else if (rnum == 0x10 || rnum == 0x12) {
-            out[0] = rnum;
-            uint8_t mac_info[15] = {
-                0, 0, 0, 0, 0, 0,
-                0x08, 0x25, 0x00, 0x1e, 0x00, 0xee, 0x74, 0xd0, 0xbc
-            };
-            memcpy(mac_info, virtual_mac_le, 6);
-            memcpy(&out[1], mac_info, 15);
-            return 16;
-        } else if (rnum == 0x31 || rnum == 0xa3) {
-            pthread_mutex_lock(&firmware_mutex);
-            if (have_real_firmware) {
-                memcpy(out, real_firmware, sizeof(real_firmware));
-                out[0] = rnum;
-                pthread_mutex_unlock(&firmware_mutex);
-                return sizeof(real_firmware);
-            }
-            pthread_mutex_unlock(&firmware_mutex);
-            out[0] = rnum;
-            // See main.cpp's UHID_GET_REPORT 0xa3 case for the field layout
-            // and why hw_version_major/fw_version_major need to be nonzero
-            // for some titles' sanity checks.
-            memcpy(&out[1], "Mar 25 2016", 11);
-            memcpy(&out[17], "12:00:00", 8);
-            out[33] = 0x00; out[34] = 0x01; // hw_version_major (0x0100)
-            out[35] = 0x38; out[36] = 0x54; // hw_version_minor (captured)
-            out[37] = 0x01; out[38] = 0x00; // fw_version_major (0x00000001)
-            out[39] = 0x00; out[40] = 0x00;
-            out[41] = 0x33; out[42] = 0x20; // fw_version_minor (captured)
-            return 49;
         }
-    } else { // DualSense
-        if (rnum == 0x05) {
-            static const uint8_t cal_data[41] = {
-                0x05,
-                0xff, 0xfc, 0xff, 0xfe, 0xff, 0x83, 0x22, 0x78,
-                0xdd, 0x92, 0x22, 0x5f, 0xdd, 0x95, 0x22, 0x6d,
-                0xdd, 0x1c, 0x02, 0x1c, 0x02, 0xf2, 0x1f, 0xed,
-                0xdf, 0xe3, 0x20, 0xda, 0xe0, 0xee, 0x1f, 0xdf,
-                0xdf, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-            };
-            memcpy(out, cal_data, 41);
-            return 41;
-        } else if (rnum == 0x20) {
-            static const uint8_t fw_data[64] = {
-                0x20,
-                0x4a, 0x75, 0x6e, 0x20, 0x31, 0x39, 0x20, 0x32, 0x30, 0x32, 0x33,
-                0x31, 0x34, 0x3a, 0x34, 0x37, 0x3a, 0x33, 0x34,
-                0x03, 0x00, 0x44, 0x00, 0x08, 0x02, 0x00, 0x01,
-                0x36, 0x00, 0x00, 0x01, 0xc1, 0xc8, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x54, 0x01, 0x00, 0x00, 0x14, 0x00,
-                0x00, 0x00, 0x0b, 0x00, 0x01, 0x00, 0x06, 0x00,
-                0x00, 0x00, 0x00, 0x00
-            };
-            memcpy(out, fw_data, 64);
-            return 64;
-        } else if (rnum == 0x09) {
-            uint8_t pairing_data[20] = {
-                0x09,
-                0, 0, 0, 0, 0, 0,
-                0x08, 0x25, 0x00, 0x1e, 0x00, 0xee, 0x74, 0xd0, 0xbc,
-                0x00, 0x00, 0x00, 0x00
-            };
-            memcpy(&pairing_data[1], virtual_mac_le, 6);
-            memcpy(out, pairing_data, 20);
-            return 20;
-        }
+        pthread_mutex_unlock(&firmware_mutex);
+        if (have_fw) return sizeof(real_firmware);
     }
-    return 0;
+    uint8_t cal[DS4T_CALIBRATION_SIZE];
+    pthread_mutex_lock(&calibration_mutex);
+    const bool have_cal = physical_calibration_valid;
+    if (have_cal) memcpy(cal, physical_calibration, sizeof(cal));
+    pthread_mutex_unlock(&calibration_mutex);
+    return ds4t_build_feature(target_type != FFS_TARGET_DS4, rnum, virtual_mac_le,
+                              have_cal ? cal : NULL, out);
 }
+
+// configured/device_open are written by ep0_loop and functionfs_close and
+// read by every other thread: atomic loads/stores keep that well-defined
+// without changing the struct the C++ side initialises.
+static bool flag_get(const bool *flag) { return __atomic_load_n(flag, __ATOMIC_ACQUIRE); }
+static void flag_set(bool *flag, bool value) { __atomic_store_n(flag, value, __ATOMIC_RELEASE); }
 
 static bool write_file_str(const char *path, const char *content) {
     int fd = open(path, O_WRONLY);
@@ -463,15 +394,15 @@ static void handle_setup(struct FunctionFSDevice *dev, const struct usb_ctrlrequ
 static void* ep0_loop(void *arg) {
     struct FunctionFSDevice *dev = (struct FunctionFSDevice *)arg;
 
-    while (dev->device_open) {
+    while (flag_get(&dev->device_open)) {
         struct usb_functionfs_event event;
         ssize_t rv = read(dev->ep0_fd, &event, sizeof(event));
         if (rv < 0) {
             if (errno == EINTR) {
-                if (!dev->device_open) break;
+                if (!flag_get(&dev->device_open)) break;
                 continue;
             }
-            if (!dev->device_open) break;
+            if (!flag_get(&dev->device_open)) break;
             usleep(10000);
             continue;
         }
@@ -480,11 +411,11 @@ static void* ep0_loop(void *arg) {
         switch (event.type) {
             case FUNCTIONFS_ENABLE:
                 DBG("FFS event: ENABLE");
-                dev->configured = true;
+                flag_set(&dev->configured, true);
                 break;
             case FUNCTIONFS_DISABLE:
                 DBG("FFS event: DISABLE");
-                dev->configured = false;
+                flag_set(&dev->configured, false);
                 break;
             case FUNCTIONFS_SETUP:
                 handle_setup(dev, &event.u.setup);
@@ -496,43 +427,41 @@ static void* ep0_loop(void *arg) {
     return NULL;
 }
 
-// Reads host->device OUT reports (rumble/LED). Byte layout matches
-// raw-gadget-backend.c's ep_out_loop()/hidg-backend.c's out_loop() exactly
-// -- all three backends serve the identical report descriptors from
-// descriptors.h.
+// Reads host->device OUT reports (rumble/LED). The endpoint fd is blocking
+// and f_fs parks read() until the host enables the endpoint, so there is no
+// need to poll `configured` here; functionfs_close() breaks the read with
+// SIGUSR1 (EINTR).
 static void* out_loop(void *arg) {
     struct FunctionFSDevice *dev = (struct FunctionFSDevice *)arg;
     uint8_t data[64];
+    int last_errno = 0;
 
-    while (dev->device_open) {
-        if (!dev->configured) {
-            usleep(10000);
-            continue;
-        }
+    while (flag_get(&dev->device_open)) {
         ssize_t rv = read(dev->ep_out_fd, data, sizeof(data));
         if (rv < 0) {
-            if (errno == EINTR) {
-                if (!dev->device_open) break;
-                continue;
+            if (errno == EINTR) continue;
+            // ESHUTDOWN: the host disabled the endpoint (unplug, reset); the
+            // next read() waits for it to come back. Anything else is
+            // unexpected: log it once and back off so it cannot spin.
+            if (errno != ESHUTDOWN && errno != last_errno) {
+                perror("read(ep2)");
+                last_errno = errno;
             }
-            usleep(10000);
+            if (errno != ESHUTDOWN) usleep(10000);
             continue;
         }
-        if (rv <= 0) continue;
+        last_errno = 0;
+        if (rv == 0) continue;
 
-        uint8_t motor_left = cur_motor_left;
-        uint8_t motor_right = cur_motor_right;
-        uint8_t r = cur_r, g = cur_g, b = cur_b;
-        uint8_t flash_on = cur_flash_on, flash_off = cur_flash_off;
-        bool update = false;
-
+        struct ds4t_output req = { 0 };
+        unsigned int found = 0;
         if (dev->target_type == FFS_TARGET_XBOX360) {
             // Rumble: 00 08 00 <strong> <weak> 00 00 00. LED (01 03 xx) and
             // everything else is ignored -- there is no lightbar to drive.
             if (data[0] == 0x00 && data[1] == 0x08 && rv >= 5) {
-                motor_left = data[3];
-                motor_right = data[4];
-                update = true;
+                req.motor_left = data[3];
+                req.motor_right = data[4];
+                found = DS4T_OUT_RUMBLE;
             }
         } else if (is_gip_target(dev->target_type)) {
             // GIP rumble: 09 00 <seq> 09 00 <motor mask> <lt> <rt> <strong>
@@ -540,73 +469,14 @@ static void* out_loop(void *arg) {
             // init packets xpad sends on open (power, LED, auth) need no
             // answer and are ignored along with everything else.
             if (data[0] == 0x09 && rv >= 10) {
-                motor_left = data[8] > 127 ? 255 : (uint8_t)(data[8] * 2);
-                motor_right = data[9] > 127 ? 255 : (uint8_t)(data[9] * 2);
-                update = true;
+                req.motor_left = data[8] > 127 ? 255 : (uint8_t)(data[8] * 2);
+                req.motor_right = data[9] > 127 ? 255 : (uint8_t)(data[9] * 2);
+                found = DS4T_OUT_RUMBLE;
             }
-        } else if (dev->target_type == FFS_TARGET_DS4) {
-            if (data[0] == 0x05 && rv >= 9) {
-                uint8_t flags = data[1];
-                if (flags & 0x01) {
-                    motor_right = data[4];
-                    motor_left = data[5];
-                    update = true;
-                }
-                if (flags & 0x02) {
-                    if (g_suppress_next_led_update) {
-                        g_suppress_next_led_update = false;
-                    } else {
-                        r = data[6];
-                        g = data[7];
-                        b = data[8];
-                        update = true;
-                    }
-                }
-                if ((flags & 0x04) && rv >= 11) {
-                    flash_on = data[9];
-                    flash_off = data[10];
-                    update = true;
-                }
-            }
-        } else { // DualSense
-            if (data[0] == 0x02 && rv >= 48) {
-                uint8_t vf0 = data[1];
-                uint8_t vf1 = data[2];
-                if (vf0 & 0x01) {
-                    motor_right = data[3];
-                    motor_left = data[4];
-                    if ((vf0 & 0x02) && motor_right > 0 && motor_left > 0) {
-                        motor_left = 0;
-                    }
-                    update = true;
-                }
-                if (vf1 & 0x04) {
-                    if (g_suppress_next_led_update) {
-                        g_suppress_next_led_update = false;
-                    } else {
-                        r = data[45];
-                        g = data[46];
-                        b = data[47];
-                        update = true;
-                    }
-                }
-            }
+        } else {
+            found = ds4t_parse_output(dev->target_type == FFS_TARGET_DUALSENSE, data, (size_t)rv, &req);
         }
-
-        if (update && phy_fd >= 0) {
-            if (motor_left != cur_motor_left || motor_right != cur_motor_right || r != cur_r || g != cur_g || b != cur_b ||
-                flash_on != cur_flash_on || flash_off != cur_flash_off) {
-                cur_flash_on = flash_on;
-                cur_flash_off = flash_off;
-                cur_motor_left = motor_left;
-                cur_motor_right = motor_right;
-                cur_r = r;
-                cur_g = g;
-                cur_b = b;
-                send_physical_output_report(phy_fd, is_bluetooth, cur_motor_left, cur_motor_right, cur_r, cur_g, cur_b,
-                                            cur_flash_on, cur_flash_off);
-            }
-        }
+        if (found) apply_virtual_output(found, &req);
     }
     return NULL;
 }
@@ -617,14 +487,14 @@ static void* out_loop(void *arg) {
 static void* in_loop(void *arg) {
     struct FunctionFSDevice *dev = (struct FunctionFSDevice *)arg;
     uint8_t local_buf[FFS_PACKET_MAX];
-    int last_errno = 0; // see hidg-backend.c's in_loop() doc comment
+    int last_errno = 0; // log each distinct write() error once, not per report
 
-    while (dev->device_open) {
+    while (flag_get(&dev->device_open)) {
         pthread_mutex_lock(&dev->report_mutex);
-        while (dev->device_open && !dev->report_pending && dev->event_count == 0) {
+        while (flag_get(&dev->device_open) && !dev->report_pending && dev->event_count == 0) {
             pthread_cond_wait(&dev->report_cond, &dev->report_mutex);
         }
-        if (!dev->device_open) {
+        if (!flag_get(&dev->device_open)) {
             pthread_mutex_unlock(&dev->report_mutex);
             break;
         }
@@ -643,7 +513,7 @@ static void* in_loop(void *arg) {
         }
         pthread_mutex_unlock(&dev->report_mutex);
 
-        if (!dev->configured || dev->ep_in_fd < 0) continue;
+        if (!flag_get(&dev->configured) || dev->ep_in_fd < 0) continue;
 
         ssize_t rv = write(dev->ep_in_fd, local_buf, len);
         if (rv < 0 && errno != EINTR) {
@@ -660,21 +530,31 @@ static void* in_loop(void *arg) {
 }
 
 bool functionfs_send_input_report(struct FunctionFSDevice *dev, const uint8_t *data, size_t size) {
-    if (!dev->configured || dev->ep_in_fd < 0) return false;
+    if (!flag_get(&dev->configured) || dev->ep_in_fd < 0) return false;
     if (size > sizeof(dev->pending_report)) return false;
 
     pthread_mutex_lock(&dev->report_mutex);
     memcpy(dev->pending_report, data, size);
     dev->pending_report_len = size;
     dev->report_pending = true;
-    pthread_cond_signal(&dev->report_cond);
     pthread_mutex_unlock(&dev->report_mutex);
+    // Signalled after unlocking, so in_loop does not wake only to block
+    // again on the still-held mutex.
+    pthread_cond_signal(&dev->report_cond);
 
     return true;
 }
 
+bool functionfs_is_configured(const struct FunctionFSDevice *dev) {
+    return flag_get(&dev->configured);
+}
+
+bool functionfs_is_open(const struct FunctionFSDevice *dev) {
+    return flag_get(&dev->device_open);
+}
+
 bool functionfs_send_event_packet(struct FunctionFSDevice *dev, const uint8_t *data, size_t size) {
-    if (!dev->configured || dev->ep_in_fd < 0) return false;
+    if (!flag_get(&dev->configured) || dev->ep_in_fd < 0) return false;
     if (size == 0 || size > FFS_PACKET_MAX) return false;
 
     pthread_mutex_lock(&dev->report_mutex);
@@ -687,8 +567,10 @@ bool functionfs_send_event_packet(struct FunctionFSDevice *dev, const uint8_t *d
     memcpy(dev->event_queue[slot], data, size);
     dev->event_queue_len[slot] = size;
     dev->event_count++;
-    pthread_cond_signal(&dev->report_cond);
     pthread_mutex_unlock(&dev->report_mutex);
+    // Signalled after unlocking, so in_loop does not wake only to block
+    // again on the still-held mutex.
+    pthread_cond_signal(&dev->report_cond);
 
     return true;
 }
@@ -752,8 +634,8 @@ bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *
     dev->ep0_fd = -1;
     dev->ep_in_fd = -1;
     dev->ep_out_fd = -1;
-    dev->device_open = false;
-    dev->configured = false;
+    flag_set(&dev->device_open, false);
+    flag_set(&dev->configured, false);
     dev->target_type = target_type;
     dev->ep0_thread_spawned = false;
     dev->out_thread_spawned = false;
@@ -870,7 +752,7 @@ bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *
         return false;
     }
 
-    dev->device_open = true;
+    flag_set(&dev->device_open, true);
 
     printf("FunctionFS emulation running on %s (UDC %s)\n", MOUNT_POINT, udc_name);
     DBG("functionfs_init: ep0=%d ep1=%d ep2=%d", dev->ep0_fd, dev->ep_in_fd, dev->ep_out_fd);
@@ -902,17 +784,32 @@ bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *
     return true;
 }
 
+// Joins a thread parked in a blocking read(). One SIGUSR1 is not enough: if
+// it lands after the thread's device_open check but before it enters read(),
+// the read never sees it. So keep signalling until the thread is gone.
+static void interrupt_and_join(pthread_t thread) {
+    for (;;) {
+        pthread_kill(thread, SIGUSR1);
+        struct timespec deadline;
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        deadline.tv_nsec += 10L * 1000 * 1000;
+        if (deadline.tv_nsec >= 1000000000L) {
+            deadline.tv_sec++;
+            deadline.tv_nsec -= 1000000000L;
+        }
+        if (pthread_timedjoin_np(thread, NULL, &deadline) != ETIMEDOUT) return;
+    }
+}
+
 void functionfs_close(struct FunctionFSDevice *dev) {
-    dev->configured = false;
-    dev->device_open = false;
+    flag_set(&dev->configured, false);
+    flag_set(&dev->device_open, false);
     if (dev->ep0_thread_spawned) {
-        pthread_kill(dev->ep0_thread, SIGUSR1);
-        pthread_join(dev->ep0_thread, NULL);
+        interrupt_and_join(dev->ep0_thread);
         dev->ep0_thread_spawned = false;
     }
     if (dev->out_thread_spawned) {
-        pthread_kill(dev->out_thread, SIGUSR1);
-        pthread_join(dev->out_thread, NULL);
+        interrupt_and_join(dev->out_thread);
         dev->out_thread_spawned = false;
     }
     if (dev->in_thread_spawned) {

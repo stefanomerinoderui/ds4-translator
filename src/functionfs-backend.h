@@ -84,6 +84,15 @@ void send_physical_output_report(int fd, bool bluetooth, uint8_t motor_left, uin
                                  uint8_t r, uint8_t g, uint8_t b, uint8_t flash_on,
                                  uint8_t flash_off);
 
+struct ds4t_output;
+// Implemented by the daemon (main.cpp): folds a rumble/light-bar request the
+// emulated device received (`found`: DS4T_OUT_* bits for which fields of req
+// are set) into the current state and, if that changed, sends it to the
+// physical controller. Returns the DS4T_OUT_* bits that changed. Called from
+// whichever thread reads the emulated device's output (uhid: main loop;
+// FunctionFS: out_loop) -- only one backend is active at a time.
+unsigned int apply_virtual_output(unsigned int found, const struct ds4t_output *req);
+
 // Sets the IMU calibration (36 bytes, the payload of DS4 feature report 0x02)
 // that the emulated DS4 serves, taken from the physical pad; NULL goes back to
 // the built-in fixed values. Safe to call while the device is running: the
@@ -96,6 +105,10 @@ void functionfs_set_calibration(const uint8_t cal[36]);
 bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *product_name);
 void functionfs_close(struct FunctionFSDevice *dev);
 bool functionfs_send_input_report(struct FunctionFSDevice *dev, const uint8_t *data, size_t size);
+// Whether the host has enabled the function (FUNCTIONFS_ENABLE seen, no
+// DISABLE since), and whether the gadget is up at all; safe from any thread.
+bool functionfs_is_configured(const struct FunctionFSDevice *dev);
+bool functionfs_is_open(const struct FunctionFSDevice *dev);
 // Queues a packet that must reach the host in order and not be superseded by
 // a newer report. It goes out before the pending input report. If the queue is
 // full the oldest packet is dropped.

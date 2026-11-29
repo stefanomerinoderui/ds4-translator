@@ -137,7 +137,7 @@ IPC_SRC    = src/ipc-client.cpp
 CTL_SRC    = src/ctl.cpp $(IPC_SRC)
 SPOOF_SRC  = src/udev-spoof.c
 
-DAEMON_OBJ = $(BUILD_DIR)/main.o $(BUILD_DIR)/translate.o $(BUILD_DIR)/calibration.o $(BUILD_DIR)/pairing.o $(BUILD_DIR)/fs-util.o $(BUILD_DIR)/functionfs-backend.o $(UNBIND_OBJ) $(HIDBPF_OBJ) \
+DAEMON_OBJ = $(BUILD_DIR)/main.o $(BUILD_DIR)/translate.o $(BUILD_DIR)/ds4t-translate.o $(BUILD_DIR)/calibration.o $(BUILD_DIR)/pairing.o $(BUILD_DIR)/fs-util.o $(BUILD_DIR)/functionfs-backend.o $(UNBIND_OBJ) $(HIDBPF_OBJ) \
              $(BUILD_DIR)/ipc-client.o
 CTL_OBJ    = $(BUILD_DIR)/ctl.o $(BUILD_DIR)/ipc-client.o
 
@@ -172,6 +172,11 @@ $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c -o $@ $<
 
 $(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+# The kernel module's report translation, shared with the daemon so both
+# speak every DS4/DualSense format from one copy (see ds4t-translate.h).
+$(BUILD_DIR)/ds4t-translate.o: kernel/ds4t-translate.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
 -include $(wildcard $(BUILD_DIR)/*.d)
@@ -493,9 +498,9 @@ test-component: $(COMPONENT_TEST_BIN) $(SPOOF_TEST_BIN) $(SPOOF_STUB_DIR)/libude
 
 # Performance budgets on the per-report hot paths; prints measured ns/op.
 PERF_TEST_BIN = $(TEST_BUILD_DIR)/perf-tests
-$(PERF_TEST_BIN): tests/perf/bench_protocol.cpp src/ipc-client.cpp src/translate.cpp $(wildcard src/*.h)
+$(PERF_TEST_BIN): tests/perf/bench_protocol.cpp src/ipc-client.cpp src/translate.cpp $(KTRANSLATE_OBJ) $(wildcard src/*.h)
 	@mkdir -p $(TEST_BUILD_DIR)
-	$(CXX) $(TEST_CXXFLAGS) -O2 -o $@ tests/perf/bench_protocol.cpp src/ipc-client.cpp src/translate.cpp $(GTEST_LDFLAGS) -lpthread
+	$(CXX) $(TEST_CXXFLAGS) -O2 -o $@ tests/perf/bench_protocol.cpp src/ipc-client.cpp src/translate.cpp $(KTRANSLATE_OBJ) $(GTEST_LDFLAGS) -lpthread
 
 test-perf: $(PERF_TEST_BIN)
 	$(PERF_TEST_BIN) $(GTEST_ARGS)
