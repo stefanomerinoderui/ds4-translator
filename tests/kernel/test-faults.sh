@@ -37,8 +37,9 @@ modprobe hid_playstation || { echo "hid_playstation unavailable"; exit 1; }
 backends=(hid)
 if modprobe dummy_hcd 2>/dev/null && modprobe libcomposite 2>/dev/null && [ -f "$GADGET_KO" ]; then
     backends+=(usb)
-    # The Xbox 360 pad: the same gadget frontend, xpad on the host side.
-    modprobe xpad 2>/dev/null && backends+=(xbox)
+    # The Xbox 360 and Series X|S (GIP) pads: the same gadget frontend, xpad
+    # on the host side.
+    modprobe xpad 2>/dev/null && backends+=(xbox gip)
 fi
 unload_modules
 insmod "$KO" || { echo "insmod failed"; exit 1; }
@@ -74,6 +75,7 @@ for backend in "${backends[@]}"; do
     usb=() type=1
     [ "$backend" != hid ] && usb=(--usb)
     [ "$backend" = xbox ] && type=3
+    [ "$backend" = gip ] && type=5
     injected=0 bad=0 done_at=
     for n in $(seq "${FAULT_STEPS:-300}"); do
         "$VCHECK" "${usb[@]}" --type "$type" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --fail-nth "$n" --hold 0 \

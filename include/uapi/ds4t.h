@@ -23,10 +23,11 @@
  * the module were not loaded.
  *
  * The control node can also create one virtual controller (a DualShock 4, a
- * DualSense or, as a USB gadget only, a wired Xbox 360 pad) that the module
- * feeds itself: the claimed pad's reports are translated in the kernel and
- * handed to the regular driver (hid-playstation, or xpad for the Xbox pad) as
- * a device of its own, game output (rumble, LED) is relayed back to the pad,
+ * DualSense or, as a USB gadget only, an Xbox 360, One S or Series X|S pad)
+ * that the module feeds itself: the claimed pad's reports are translated in
+ * the kernel and handed to the regular driver (hid-playstation, or xpad for
+ * the Xbox pads) as a device of its own, game output (rumble, LED) is relayed
+ * back to the pad,
  * and the virtual pad's feature reports are answered by the module. Closing
  * the control node destroys it.
  */
@@ -51,11 +52,14 @@
 #define DS4T_VIRTUAL_DS4	1
 #define DS4T_VIRTUAL_DUALSENSE	2
 /*
- * A vendor-class USB device that xpad binds, not a HID one, so it needs
- * DS4T_VIRTUAL_F_USB. Its name is xpad's own; ds4t_virtual_cfg.name is
- * ignored. Added without an ABI bump: an older module refuses it (-EINVAL).
+ * The Xbox pads are vendor-class USB devices that xpad binds, not HID ones,
+ * so they need DS4T_VIRTUAL_F_USB. Their name is xpad's own;
+ * ds4t_virtual_cfg.name is ignored. Added without an ABI bump: an older
+ * module refuses them (-EINVAL). The One S and Series X|S speak GIP.
  */
 #define DS4T_VIRTUAL_XBOX360	3
+#define DS4T_VIRTUAL_XBOXONE	4
+#define DS4T_VIRTUAL_XBOXSERIES	5
 
 /*
  * ds4t_virtual_cfg.flags. DS4T_VIRTUAL_F_USB: a USB gadget on a UDC (such as
@@ -155,7 +159,7 @@ struct ds4t_virtual_cfg {
  * one given to DS4T_IOC_CTL_SET_IGNORE_MAC, so the module never claims it.
  * With DS4T_VIRTUAL_F_USB it fails with -EOPNOTSUPP when the ds4t-gadget
  * module cannot be loaded, and -EBUSY when no UDC is free. -EINVAL for an
- * unknown type, or DS4T_VIRTUAL_XBOX360 without DS4T_VIRTUAL_F_USB.
+ * unknown type, or an Xbox type without DS4T_VIRTUAL_F_USB.
  */
 #define DS4T_IOC_CTL_CREATE_VIRTUAL _IOW(DS4T_IOC_MAGIC, 0x13, struct ds4t_virtual_cfg)
 

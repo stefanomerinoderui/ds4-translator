@@ -4,20 +4,21 @@
  *
  * On a UDC such as dummy_hcd's, the host side sees a real USB device: usbhid
  * and hid-playstation bind it as they would a DualShock 4 or DualSense plugged
- * in, xpad as it would a wired Xbox 360 pad, and whatever reads the USB device
- * itself (Wine hands games its version and strings) finds what a real pad
- * has. The pad's behaviour stays in hid-ds4-translator's core (ds4t-vcore.c);
- * this only carries reports.
+ * in, xpad as it would a wired Xbox 360, One S or Series X|S pad, and
+ * whatever reads the USB device itself (Wine hands games its version and
+ * strings) finds what a real pad has. The pad's behaviour stays in
+ * hid-ds4-translator's core (ds4t-vcore.c); this only carries reports.
  *
  * A plain usb_gadget_driver rather than a composite one: it has to bind to a
  * UDC of our choosing and fail at once (-EBUSY) when that one is taken, which
  * usb_composite_probe() does not allow. So the few standard requests a
  * one-interface device gets are answered here: a HID one for the Sony pads,
- * a vendor-class one (no HID descriptors, no class requests) for the Xbox.
+ * a vendor-class one (no HID descriptors, no class requests) for the Xbox
+ * pads.
  *
- * Contexts: setup(), the endpoint completions and input() run in atomic
- * context. Lock order: the core's v->input_lock, then g->lock; nothing here
- * calls back into the core, or into the UDC, with g->lock held.
+ * Contexts: setup(), the endpoint completions, input() and event() run in
+ * atomic context. Lock order: the core's v->input_lock, then g->lock;
+ * nothing here calls back into the core, or into the UDC, with g->lock held.
  */
 
 #include <linux/kernel.h>
@@ -40,6 +41,9 @@ MODULE_PARM_DESC(udc, "UDC to bind to (e.g. dummy_udc.0); any free one if unset"
 #define EP0_BUF_SIZE		1024	/* the largest answer is a report descriptor */
 #define EP_PACKET		64	/* a Sony pad's; the largest of any type */
 #define X360_EP_PACKET		32
+#define EVENT_QUEUE		16	/* GIP Guide presses and releases */
+#define EVENT_MAX		16	/* the largest event packet */
+static_assert(DS4T_GIP_GUIDE_SIZE <= EVENT_MAX);
 
 /* HID class requests. */
 #define HID_REQ_GET_REPORT_	0x01
@@ -60,7 +64,7 @@ enum { STR_MANUFACTURER = 1, STR_PRODUCT, STR_SERIAL };
 struct ds4t_gadget {
 	struct ds4t_virtual *v;
 	struct usb_gadget_driver driver;
-	bool vendor;		/* the Xbox pad: vendor class, no HID */
+	bool vendor;		/* an Xbox pad: vendor class, no HID */
 	const u8 *rdesc;	/* HID only */
 	u16 rdesc_len;
 
@@ -82,6 +86,10 @@ struct ds4t_gadget {
 	bool in_pending;	/* a newer report waits in in_next */
 	u8 in_next[DS4T_VIRT_REPORT_SIZE];
 	size_t in_next_len;
+	/* Event packets, sent in order ahead of in_next; never replaced. */
+	u8 events[EVENT_QUEUE][EVENT_MAX];
+	u8 event_len[EVENT_QUEUE];
+	unsigned int event_head, event_count;
 	u8 ep0_report_type;	/* SET_REPORT data stage in flight */
 };
 
@@ -114,6 +122,19 @@ static const struct usb_interface_descriptor ds4t_x360_intf_desc = {
 	.bInterfaceClass = USB_CLASS_VENDOR_SPEC,
 	.bInterfaceSubClass = 0x5d,
 	.bInterfaceProtocol = 0x01,
+	.iInterface = 0,
+};
+
+/* What xpad matches an Xbox One (GIP) pad on: 0xff/0x47/0xd0. */
+static const struct usb_interface_descriptor ds4t_gip_intf_desc = {
+	.bLength = USB_DT_INTERFACE_SIZE,
+	.bDescriptorType = USB_DT_INTERFACE,
+	.bInterfaceNumber = 0,
+	.bAlternateSetting = 0,
+	.bNumEndpoints = 2,
+	.bInterfaceClass = USB_CLASS_VENDOR_SPEC,
+	.bInterfaceSubClass = 0x47,
+	.bInterfaceProtocol = 0xd0,
 	.iInterface = 0,
 };
 
@@ -183,20 +204,35 @@ static int ds4t_gadget_config_desc(const struct ds4t_gadget *g, u8 *buf)
 
 /* ------------------------------------------------------------------ input */
 
+/* Whether a packet waits to be sent; g->lock held. */
+static bool ds4t_gadget_have_next(const struct ds4t_gadget *g)
+{
+	return g->event_count || g->in_pending;
+}
+
 /*
- * Takes the newest report into req_in and marks it in flight; g->lock held.
- * The caller queues it with ds4t_gadget_queue_in() once the lock is dropped,
- * as the UDC must not be entered holding it (a completion may run before
- * usb_ep_queue() returns).
+ * Takes the oldest event, or else the newest report, into req_in and marks
+ * it in flight; g->lock held, ds4t_gadget_have_next() true. The caller
+ * queues it with ds4t_gadget_queue_in() once the lock is dropped, as the UDC
+ * must not be entered holding it (a completion may run before usb_ep_queue()
+ * returns).
  */
 static void ds4t_gadget_take_next(struct ds4t_gadget *g)
 {
 	struct usb_request *req = g->req_in;
 
 	lockdep_assert_held(&g->lock);
-	memcpy(req->buf, g->in_next, g->in_next_len);
-	req->length = g->in_next_len;
-	g->in_pending = false;
+	if (g->event_count) {
+		memcpy(req->buf, g->events[g->event_head],
+		       g->event_len[g->event_head]);
+		req->length = g->event_len[g->event_head];
+		g->event_head = (g->event_head + 1) % EVENT_QUEUE;
+		g->event_count--;
+	} else {
+		memcpy(req->buf, g->in_next, g->in_next_len);
+		req->length = g->in_next_len;
+		g->in_pending = false;
+	}
 	g->in_busy = true;
 }
 
@@ -219,7 +255,7 @@ static void ds4t_gadget_in_complete(struct usb_ep *ep, struct usb_request *req)
 
 	spin_lock_irqsave(&g->lock, flags);
 	g->in_busy = false;
-	send = !req->status && g->configured && g->in_pending;
+	send = !req->status && g->configured && ds4t_gadget_have_next(g);
 	if (send)
 		ds4t_gadget_take_next(g);
 	spin_unlock_irqrestore(&g->lock, flags);
@@ -242,15 +278,54 @@ static void ds4t_gadget_input(struct ds4t_virtual *v, u8 *report, size_t len)
 	spin_lock(&g->lock);
 	memcpy(g->in_next, report, len);
 	g->in_next_len = len;
+	g->in_pending = g->configured;
 	send = g->configured && !g->in_busy;
 	if (send)
 		ds4t_gadget_take_next(g);
-	else
-		g->in_pending = g->configured;
 	spin_unlock(&g->lock);
 
 	if (send)
 		ds4t_gadget_queue_in(g);
+}
+
+/* Core callback; atomic, the core's v->input_lock held. Queued, in order. */
+static bool ds4t_gadget_event(struct ds4t_virtual *v, const u8 *packet,
+			      size_t len)
+{
+	struct ds4t_gadget *g = v->front;
+	unsigned int slot;
+	bool send;
+
+	if (WARN_ON_ONCE(len > EVENT_MAX))
+		return false;
+
+	lockdep_assert_held(&v->input_lock);
+	spin_lock(&g->lock);
+	if (!g->configured) {
+		spin_unlock(&g->lock);
+		return false;
+	}
+	/*
+	 * Full: the host is not keeping up. Refused, so the core offers the
+	 * then current state again with the next input; dropping a queued one
+	 * instead would leave the host with presses and releases out of step.
+	 */
+	if (g->event_count == EVENT_QUEUE) {
+		spin_unlock(&g->lock);
+		return false;
+	}
+	slot = (g->event_head + g->event_count) % EVENT_QUEUE;
+	memcpy(g->events[slot], packet, len);
+	g->event_len[slot] = len;
+	g->event_count++;
+	send = !g->in_busy;
+	if (send)
+		ds4t_gadget_take_next(g);
+	spin_unlock(&g->lock);
+
+	if (send)
+		ds4t_gadget_queue_in(g);
+	return true;
 }
 
 /* ----------------------------------------------------------------- output */
@@ -292,6 +367,7 @@ static void ds4t_gadget_disable(struct ds4t_gadget *g)
 	was = g->configured;
 	g->configured = false;
 	g->in_pending = false;
+	g->event_count = 0;
 	spin_unlock_irqrestore(&g->lock, flags);
 	if (!was)
 		return;
@@ -686,6 +762,23 @@ static void ds4t_gadget_x360_identity(struct ds4t_gadget *g)
 	g->out_desc.bInterval = 8;
 }
 
+/*
+ * An Xbox One S or Series X|S pad's (GIP), as the daemon's functionfs gadget
+ * has it: vendor class at the interface only, 64-byte endpoints. As for the
+ * 360, xpad names the pad itself.
+ */
+static void ds4t_gadget_gip_identity(struct ds4t_gadget *g, bool series)
+{
+	g->vendor = true;
+	g->dev_desc.idVendor = cpu_to_le16(0x045e);
+	g->dev_desc.idProduct = cpu_to_le16(series ? 0x0b12 : 0x02ea);
+	g->dev_desc.bcdDevice = cpu_to_le16(series ? 0x0508 : 0x0408);
+	strscpy(g->manufacturer, "Microsoft", sizeof(g->manufacturer));
+	strscpy(g->product, "Controller", sizeof(g->product));
+
+	g->intf_desc = ds4t_gip_intf_desc;
+}
+
 /* The device the host sees for cfg->type; the MAC is the serial number. */
 static void ds4t_gadget_identity(struct ds4t_gadget *g,
 				 const struct ds4t_virtual_cfg *cfg)
@@ -703,6 +796,9 @@ static void ds4t_gadget_identity(struct ds4t_gadget *g,
 	g->out_desc = ds4t_out_template;
 	if (cfg->type == DS4T_VIRTUAL_XBOX360)
 		ds4t_gadget_x360_identity(g);
+	else if (ds4t_virtual_type_is_gip(cfg->type))
+		ds4t_gadget_gip_identity(g,
+					 cfg->type == DS4T_VIRTUAL_XBOXSERIES);
 	else
 		ds4t_gadget_sony_identity(g, cfg);
 	strscpy(g->serial, cfg->mac, sizeof(g->serial));
@@ -770,6 +866,7 @@ static const struct ds4t_vfront_ops ds4t_gadget_ops = {
 	.start = ds4t_gadget_start,
 	.stop = ds4t_gadget_stop,
 	.input = ds4t_gadget_input,
+	.event = ds4t_gadget_event,
 	.owner = THIS_MODULE,
 };
 

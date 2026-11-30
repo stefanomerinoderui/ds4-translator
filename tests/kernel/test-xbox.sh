@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 #
-# The Xbox 360 pad on the "kernel-usb" backend: the module translates the
-# followed pad into a wired Xbox 360 pad's reports and presents it as a
-# vendor-class USB gadget on dummy_hcd (ds4t-gadget.ko), run as root inside
-# the VM (run-vm.sh). The real xpad driver binds it as it would a pad plugged
-# in, so what xpad exposes on evdev, and the rumble it sends back, are the
-# oracle. Then the ways it can go away while in use, and the daemon driving it.
+# The Xbox pads on the "kernel-usb" backend: the module translates the
+# followed pad into a wired Xbox 360 pad's reports, or an Xbox One S or Series
+# X|S pad's (GIP), and presents it as a vendor-class USB gadget on dummy_hcd
+# (ds4t-gadget.ko), run as root inside the VM (run-vm.sh). The real xpad
+# driver binds it as it would a pad plugged in, so what xpad exposes on evdev,
+# and the rumble it sends back, are the oracle. Then the ways it can go away
+# while in use, and the daemon driving it.
 #
 #   test-xbox.sh <hid-ds4-translator.ko> <fake-pad> <virtual-check> <ds4-translator> <ds4-ctl>
 
@@ -35,6 +36,9 @@ FIXED_STATE='x=-28784 y=-24673 rx=-20560 ry=-16449 z=80 rz=96 hat_x=1 hat_y=0 so
 INJECTED_STATE='x=-2313 y=2055 rx=6425 ry=10793 z=187 rz=204 hat_x=0 hat_y=0 south=1'
 # Centred sticks: 0 on the wire, which xpad's ~ turns into -1 on Y.
 NEUTRAL_STATE='x=0 y=-1 rx=0 ry=-1 z=0 rz=0 hat_x=0 hat_y=0 south=0'
+# The GIP pads' sticks are the 360's; their triggers are 0-1023 (v * 1023 / 255).
+GIP_FIXED_STATE='x=-28784 y=-24673 rx=-20560 ry=-16449 z=320 rz=385 hat_x=1 hat_y=0 south=1'
+GIP_INJECTED_STATE='x=-2313 y=2055 rx=6425 ry=10793 z=750 rz=818 hat_x=0 hat_y=0 south=1'
 
 start_virtual() { # <args>
     rm -f /tmp/virtual.log
@@ -174,6 +178,50 @@ echo "# Xbox 360 is refused as a bare HID device"
 check "without --usb the module answers EINVAL" \
     bash -c "'$VCHECK' --type $XBOX_TYPE --mac '$MAC_VIRT' --hold 0 | grep -q '^create failed: Invalid argument'"
 
+# One GIP pad: identity, input, Guide as packets of their own, the touchpad
+# click as View or Share, rumble. xpad sends GIP rumble as magnitude / 512
+# (0-127), which the module doubles: full strength arrives as 254.
+gip_checks() { # <type> <label> <xpad name> <idProduct> <bcdDevice> <keys with the click>
+    local type=$1 label=$2 name=$3 product=$4 bcd=$5 keys=$6
+    echo "# $label gadget follows a Bluetooth pad"
+    start_pad bt "$MAC_PAD" --fixed 1 --stream 1 || nok "fake pad did not become ready"
+    start_virtual --usb --type "$type" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --rumble --hold 4
+    check "$label: virtual controller created" wait_virtual '^created following=0005'
+    check "$label: xpad's gamepad shows up on evdev as \"$name\"" wait_virtual '^evdev found'
+    check "$label: the host sees a USB device 045e:$product" usb_attr_is idProduct "$product"
+    check "$label: with the real pad's version" usb_attr_is bcdDevice "$bcd"
+    check "$label: vendor class only at the interface" usb_attr_is bDeviceClass 00
+    check "$label: Microsoft's strings" usb_attr_is manufacturer Microsoft
+    check "$label: xpad binds its interface" xpad_bound
+    check "$label: translated input reaches the gamepad as xpad reads it" \
+        wait_virtual "^state $GIP_FIXED_STATE\$"
+    check "$label: rumble requested through evdev" wait_virtual '^rumble sent'
+    check "$label: rumble reaches the pad" \
+        wait_pad_log "$MAC_PAD" 'output rnum=11 len=78 crc=ok motor_right=0 motor_left=254'
+    check "$label: xpad's init and LED packets do not touch the light bar" \
+        bash -c "! grep 'motor_left=254' /tmp/fake-pad.$MAC_PAD.log | grep -vq 'rgb=0,0,255'"
+    stop_virtual
+    check "$label: closing control unplugs the gadget" wait_usb_gone
+    stop_pads
+
+    echo "# $label gadget without a pad: injected input, Guide and the touchpad click"
+    start_virtual --usb --type "$type" --mac "$MAC_VIRT" --inject --touchpad-click --guide 5 --hold 1
+    check "$label: the injected DS4 report arrives as a GIP one" \
+        wait_virtual "^state $GIP_INJECTED_STATE\$"
+    check "$label: the touchpad click is $keys" wait_virtual "^keys $keys\$"
+    check "$label: five quick PS presses arrive as five Guide presses and releases" \
+        wait_virtual '^guide presses=5 releases=5$'
+    grep '^guide' /tmp/virtual.log | sed "s/^/# $label: /"
+    stop_virtual
+    check "$label: and is unplugged after" wait_usb_gone
+
+    check "$label: without --usb the module answers EINVAL" \
+        bash -c "'$VCHECK' --type $type --mac '$MAC_VIRT' --hold 0 | grep -q '^create failed: Invalid argument'"
+}
+
+gip_checks 4 "Xbox One S" "Microsoft X-Box One S pad" 02ea 0408 'select=1 mode=0 record=0'
+gip_checks 5 "Xbox Series X|S" "Microsoft Xbox Series S|X Controller" 0b12 0508 'select=0 mode=0 record=1'
+
 echo "# the followed pad unplugged mid-stream"
 start_pad bt "$MAC_PAD" --fixed 1 --stream 1 || nok "fake pad did not become ready"
 start_virtual --usb --type "$XBOX_TYPE" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --hold 4
@@ -232,8 +280,8 @@ export DS4_RUNTIME_DIR=/tmp/ds4d DS4_STATE_DIR=/tmp/ds4d/state DS4_CONFIG_PATH=/
 mkdir -p "$DS4_RUNTIME_DIR"
 printf 'hide_method=driver\nbackend_xbox=kernel-usb\n' >"$DS4_CONFIG_PATH"
 # Reads the daemon's pad (by xpad's name) until it shows the pad's state, for 3 s.
-daemon_pad_shows() { # <state>
-    "$VCHECK" --observe --name "$XBOX_NAME" --hold 3 2>&1 | grep -q "^state $1\$"
+daemon_pad_shows() { # <state> [xpad name]
+    "$VCHECK" --observe --name "${2:-$XBOX_NAME}" --hold 3 2>&1 | grep -q "^state $1\$"
 }
 # Waits up to ~10 s for the daemon log to hold $2 at least $1 times.
 wait_daemon_log() { # <count> <text>
@@ -261,6 +309,12 @@ check "the functionfs pad shows the physical pad's state" daemon_pad_shows "$FIX
 "$DS4CTL" set-backend xbox kernel-usb >/tmp/ctl.log 2>&1
 check "and back to kernel-usb" wait_daemon_log 2 'Xbox 360 Controller created by the kernel module'
 check "the kernel pad shows the physical pad's state again" daemon_pad_shows "$FIXED_STATE"
+"$DS4CTL" set-type xboxseries >/tmp/ctl.log 2>&1
+check "set-type xboxseries brings up the module's Series X|S pad" \
+    wait_daemon_log 1 'Xbox Series X|S Controller created by the kernel module'
+check "which shows the physical pad's state" \
+    daemon_pad_shows "$GIP_FIXED_STATE" "Microsoft Xbox Series S|X Controller"
+check "still without a fallback" bash -c "! grep -q 'Falling back' /tmp/daemon.log"
 
 kill -KILL "$daemon_pid"
 wait "$daemon_pid" 2>/dev/null

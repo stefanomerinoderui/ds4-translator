@@ -7,8 +7,9 @@
  * handed to the frontend; what the host sends back (rumble, LED) is relayed to
  * the pad, and feature reports are answered from the tables below, with the
  * pad's own IMU calibration when there is one, or from a cache of what a USB
- * pad answers itself. An emulated Xbox 360 pad has no feature reports and no
- * light bar: only its input and rumble go through here.
+ * pad answers itself. An emulated Xbox pad (360, One S, Series X|S) has no
+ * feature reports and no light bar: only its input and rumble go through
+ * here, and for the GIP pads the Guide button as a packet of its own.
  */
 
 #include <linux/delay.h>
@@ -52,7 +53,7 @@ static int ds4t_virt_feature(struct ds4t_virtual *v, u8 reportnum, u8 *buf,
 	unsigned long flags;
 	size_t size;
 
-	if (v->type == DS4T_VIRTUAL_XBOX360)
+	if (ds4t_virtual_type_is_xbox(v->type))
 		return -EPIPE;	/* an Xbox pad has no feature reports */
 
 	if (!dualsense && (reportnum == 0x02 || reportnum == 0x25)) {
@@ -264,6 +265,8 @@ static bool ds4t_virt_parse_output(struct ds4t_virtual *v, const u8 *data,
 
 	if (v->type == DS4T_VIRTUAL_XBOX360)
 		found = ds4t_parse_xbox360_output(data, len, &req);
+	else if (ds4t_virtual_type_is_gip(v->type))
+		found = ds4t_parse_gip_output(data, len, &req);
 	else
 		found = ds4t_parse_output(v->type == DS4T_VIRTUAL_DUALSENSE,
 					  data, len, &req);
@@ -328,6 +331,27 @@ EXPORT_SYMBOL_GPL(ds4t_vcore_output);
 
 /* ------------------------------------------------------------------- input */
 
+/*
+ * GIP sends Guide in a packet of its own, only when it changes. It is an
+ * event, not input: a press and release in quick succession must both reach
+ * xpad, where a newer input report may replace one still waiting. Until the
+ * host takes one (it may not have configured the device yet, or have fallen
+ * behind) the change is tried again with the next input.
+ */
+static void ds4t_virt_gip_guide(struct ds4t_virtual *v, bool pressed)
+{
+	u8 packet[DS4T_GIP_GUIDE_SIZE];
+
+	lockdep_assert_held(&v->input_lock);
+	if (pressed == v->gip_guide)
+		return;
+	ds4t_build_gip_guide(pressed, v->gip_key_seq, packet);
+	if (!v->ops->event(v, packet, sizeof(packet)))
+		return;
+	v->gip_key_seq++;
+	v->gip_guide = pressed;
+}
+
 /* Translates and delivers one input; v->input_lock held, interrupts off. */
 static void ds4t_virt_emit(struct ds4t_virtual *v, const struct ds4t_input *in)
 {
@@ -342,9 +366,14 @@ static void ds4t_virt_emit(struct ds4t_virtual *v, const struct ds4t_input *in)
 	case DS4T_VIRTUAL_DUALSENSE:
 		ds4t_build_dualsense(in, v->seq++, real_battery, v->inbuf);
 		break;
-	default:	/* DS4T_VIRTUAL_XBOX360: no battery, no touchpad */
+	case DS4T_VIRTUAL_XBOX360:	/* no battery, no touchpad */
 		ds4t_build_xbox360(in, v->inbuf);
 		len = DS4T_XBOX360_REPORT_SIZE;
+		break;
+	default:	/* the GIP pads */
+		ds4t_virt_gip_guide(v, ds4t_input_guide(in));
+		len = ds4t_build_gip(in, v->type == DS4T_VIRTUAL_XBOXSERIES,
+				     v->seq++, v->inbuf);
 		break;
 	}
 
@@ -601,12 +630,12 @@ int ds4t_virtual_create(const struct ds4t_virtual_cfg *cfg)
 	might_sleep();
 	if (cfg->type != DS4T_VIRTUAL_DS4 &&
 	    cfg->type != DS4T_VIRTUAL_DUALSENSE &&
-	    cfg->type != DS4T_VIRTUAL_XBOX360)
+	    !ds4t_virtual_type_is_xbox(cfg->type))
 		return -EINVAL;
 	if (cfg->flags & ~DS4T_VIRTUAL_F_USB)
 		return -EINVAL;
 	/* Not a HID device: only the USB gadget can present it. */
-	if (cfg->type == DS4T_VIRTUAL_XBOX360 &&
+	if (ds4t_virtual_type_is_xbox(cfg->type) &&
 	    !(cfg->flags & DS4T_VIRTUAL_F_USB))
 		return -EINVAL;
 	/* Outside the mutex: the gadget module's init registers under it. */
