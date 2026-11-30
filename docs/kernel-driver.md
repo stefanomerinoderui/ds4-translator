@@ -63,7 +63,7 @@ A slice of option B was built afterwards as the `kernel` emulation backend
 and translates into it. The translation is small (a repack of one 64-byte
 report, no remapping), which is what made it reasonable; everything the daemon
 does around the pad stays in user space. The Xbox types stayed there too at
-first; the next subsection is why the Xbox 360 moved.
+first; the next subsection is why they moved.
 
 ### Xbox pads in the kernel
 
@@ -103,10 +103,15 @@ What it does not gain:
 
 So the gain is robustness and consistency. The Xbox 360 went first because
 its wire format is the simplest: a fixed 20-byte report, rumble in one packet,
-no Guide event or sequence counters, so it proves the vendor-class gadget on
-its own. The GIP pads (One S, Series X|S) add their Guide packet and two
-sequence counters, kept in the core under one lock; that is the next step,
-after a jitter measurement says whether the last gain is real.
+no Guide event or sequence counters, so it proved the vendor-class gadget on
+its own. The GIP pads (One S, Series X|S) followed. Their input report carries
+a sequence number, and Guide is not in it: it is a packet of its own (GIP
+command 0x07, with a second counter), sent only when it changes. A press and
+release in quick succession must both reach `xpad`, so the gadget queues
+these event packets ahead of the input report, which a newer one may replace
+while it waits. The counters and the last Guide state live in the core under
+the input lock that already orders delivery. Whether the fewer crossings cut
+jitter measurably is still to be measured.
 
 ## 3. Option A design: `hid-ds4-translator`
 
@@ -485,9 +490,10 @@ access, by design. This is already true of the `unlink` method.
      pinned while in use, a busy UDC, and 100 create/destroy cycles, half of
      them killed mid-enumeration. `test-hotswap.sh` runs the daemon's
      Bluetooth/USB switch on it too.
-   - **The Xbox 360 on `kernel-usb`** (`ds4-ctl set-backend xbox kernel-usb`,
-     `set-type xbox360`, falls back to `functionfs`). Done in the VM, and
-     confirmed with a physical DS4: games detect the pad, rumble works; see
+   - **The Xbox pads on `kernel-usb`** (`ds4-ctl set-backend xbox kernel-usb`,
+     then `set-type xbox360`, `xboxone` or `xboxseries`; falls back to
+     `functionfs`). The Xbox 360 is done in the VM and confirmed with a
+     physical DS4: games detect the pad, rumble works; see
      [Xbox pads in the kernel](#xbox-pads-in-the-kernel). A third virtual
      type (`DS4T_VIRTUAL_XBOX360`, refused without `DS4T_VIRTUAL_F_USB`;
      added without an ABI bump, since an older module refuses it with
@@ -501,8 +507,17 @@ access, by design. This is already true of the `unlink` method.
      injected), rumble to the pad, `xpad`'s LED packet ignored, a bare-HID
      Xbox refused, the pad unplugged, the owner SIGKILLed under evdev readers,
      50 create/destroy cycles half killed mid-probe, and the real daemon
-     switching `kernel-usb` and `functionfs` back and forth. The Xbox One S
-     and Series X|S stay on `functionfs` for now.
+     switching `kernel-usb` and `functionfs` back and forth. The One S and
+     Series X|S (`DS4T_VIRTUAL_XBOXONE`, `_XBOXSERIES`, the same rules) are
+     done in the VM: interface `ff/47/d0` with the device class left at 0,
+     64-byte endpoints, `045e:02ea`/0x0408 and `045e:0b12`/0x0508 as
+     `functionfs` has them. `ds4t_build_gip()`, `ds4t_build_gip_guide()` and
+     `ds4t_parse_gip_output()` are held to the daemon's builders by the unit
+     tests. The suite runs the identity, input, rumble (GIP's 0-127 doubled)
+     and the bare-HID refusal for both, the touchpad click as View on the One
+     S and Share on the Series, five PS presses injected back to back arriving
+     as five Guide presses and releases, the daemon switching to
+     `xboxseries`, and the fault-injection suite on the Series pad.
 8. **Remove** the workarounds in section 4 only after the module has run as
    the default for a release, keeping `unbind` as the fallback.
 
@@ -526,12 +541,13 @@ access, by design. This is already true of the `unlink` method.
   overwritten by the module's next output report, which it builds from the
   game's own rumble and LED state.
 
-- **The Xbox 360 on `kernel-usb` in games.** Tested with a physical DS4 on
-  2026-11-30: games detect the pad and take its input, and rumble works in
-  Rocket League. Not yet recorded: the pad on Bluetooth against USB, Steam
-  Input, and whether the input jitter it was meant to cut is measurable at
-  all (evdev timestamps, `functionfs` against `kernel-usb`, with the machine
-  under load).
+- **The Xbox pads on `kernel-usb` in games.** The Xbox 360 was tested with a
+  physical DS4 on 2026-11-30: games detect the pad and take its input, and
+  rumble works in Rocket League. The One S and Series X|S have only met
+  `xpad`, in the VM. Not yet recorded: the pad on Bluetooth against USB,
+  Steam Input, and whether the input jitter it was meant to cut is
+  measurable at all (evdev timestamps, `functionfs` against `kernel-usb`,
+  with the machine under load).
 - **Real hardware.** Nothing has run on a physical pad: USB, Bluetooth over
   `bluetoothd`'s `uhid` session (probe timing, the calibration read, output
   report pacing), and unplugging or dropping the link under load.

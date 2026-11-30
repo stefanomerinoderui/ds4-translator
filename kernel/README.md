@@ -25,13 +25,13 @@ included, as with the daemon's `functionfs` backend. It is only built on a
 kernel with USB gadget support (`CONFIG_USB_LIBCOMPOSITE`); `udc=dummy_udc.0`
 pins the UDC it binds to.
 
-The same gadget can present a wired Xbox 360 pad (`ds4-ctl set-backend xbox
-kernel-usb`, then `ds4-ctl set-type xbox360`): a vendor-class USB device
-(`045e:028e`) that `xpad` binds, with the claimed pad's reports translated
-into the 360's 20-byte format in the module and `xpad`'s rumble relayed back.
-It needs `xpad` (`CONFIG_JOYSTICK_XPAD`) and has no bare-HID form, so the
-`kernel` backend cannot present it. The Xbox One S and Series X|S pads still
-come from the daemon's `functionfs` backend.
+The same gadget can present the Xbox pads (`ds4-ctl set-backend xbox
+kernel-usb`, then `ds4-ctl set-type xbox360`, `xboxone` or `xboxseries`):
+vendor-class USB devices (`045e:028e`, `045e:02ea`, `045e:0b12`) that `xpad`
+binds, with the claimed pad's reports translated in the module (the 360's
+20-byte format, or GIP with Guide as a packet of its own) and `xpad`'s rumble
+relayed back. They need `xpad` (`CONFIG_JOYSTICK_XPAD`) and have no bare-HID
+form, so the `kernel` backend cannot present them.
 
 ## Build
 
@@ -51,8 +51,8 @@ Loading a module needs root, so these are shown, not run for you:
 sudo insmod kernel/hid-ds4-translator.ko   # inert: pads still use hid-playstation
 sudo ds4-translator &                      # with hide_method=driver: attaches
 sudo cat /sys/kernel/debug/ds4t/*          # last 32 reports of each claimed pad
-sudo modprobe dummy_hcd xpad               # for kernel-usb: a UDC, and xpad for the 360
-ds4-ctl set-backend xbox kernel-usb        # then `ds4-ctl set-type xbox360`
+sudo modprobe dummy_hcd xpad               # for kernel-usb: a UDC, and xpad for the Xbox pads
+ds4-ctl set-backend xbox kernel-usb        # then `ds4-ctl set-type xbox360` (or xboxone, xboxseries)
 evtest                                     # "Microsoft X-Box 360 pad"
 ls -l /dev/ds4-translator/                 # control + one 0600 node per claimed pad
 sudo rmmod hid_ds4_translator              # only works once the daemon has detached

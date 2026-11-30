@@ -77,7 +77,7 @@ ds4-ctl set-backend dualsense uhid        # default for dualsense
 ds4-ctl set-backend dualsense functionfs  # also works, just not the default
 ds4-ctl set-backend ds4 kernel            # kernel module translates (needs set-hide-method driver); like uhid, not detected by some Wine/Proton games as a DS4 -- use functionfs or kernel-usb for those
 ds4-ctl set-backend ds4 kernel-usb        # the same, as a USB gadget on dummy_hcd: a real USB pad to games, as with functionfs, with translation in the kernel
-ds4-ctl set-backend xbox kernel-usb       # Xbox 360 only so far, translated by the kernel module (needs set-hide-method driver); xboxone/xboxseries stay on functionfs, the xbox default
+ds4-ctl set-backend xbox kernel-usb       # the Xbox pads translated by the kernel module (needs set-hide-method driver); functionfs is the xbox default
 ```
 
 Changing a backend takes effect immediately if that controller type is currently active (recreating the virtual device); otherwise it is persisted to `/etc/ds4-translator.conf` for the next time `ds4-ctl set-type <type>` selects it.
@@ -96,7 +96,7 @@ Changing a backend takes effect immediately if that controller type is currently
 | `xboxone`    | Xbox One S Controller       | `045e:02ea` | Back / View            |
 | `xboxseries` | Xbox Series X\|S Controller | `045e:0b12` | Share                  |
 
-- **Backend**: Vendor-class USB devices only exist as USB gadgets: on the `functionfs` backend (the default), or, for the Xbox 360 only so far, on `kernel-usb` (`ds4-ctl set-backend xbox kernel-usb`; needs the kernel module and the `driver` hide method). There is no `uhid` fallback, and `set-name` does not apply to Xbox types. See [Xbox pads in the kernel](kernel-driver.md#xbox-pads-in-the-kernel).
+- **Backend**: Vendor-class USB devices only exist as USB gadgets: on the `functionfs` backend (the default) or on `kernel-usb` (`ds4-ctl set-backend xbox kernel-usb`; needs the kernel module and the `driver` hide method). There is no `uhid` fallback, and `set-name` does not apply to Xbox types. See [Xbox pads in the kernel](kernel-driver.md#xbox-pads-in-the-kernel).
 - **Button Mapping**: Cross/Circle/Square/Triangle → A/B/X/Y, Share/Options → Back/Start, PS → Guide.
 - **Capabilities**: Gyro, touchpad pointer, lightbar, and battery have no Xbox equivalent on `xpad`; rumble is passed through.
 

@@ -223,10 +223,9 @@ The three Xbox types are vendor-class USB devices that `xpad` binds, which
 neither `uhid` nor the `kernel` backend's bare HID device can express, so they
 have a setting of their own: `ds4-ctl set-backend xbox <functionfs|kernel-usb>`,
 persisted as `backend_xbox=` (default `functionfs`). With `kernel-usb` the
-module's USB gadget presents the Xbox 360 pad and translates into it in the
+module's USB gadget presents the Xbox pad and translates into it in the
 kernel ([kernel-driver.md](kernel-driver.md#xbox-pads-in-the-kernel)); if
-it cannot, the daemon falls back to `functionfs`. The Xbox One S and Series
-X|S pads use `functionfs` on either setting for now.
+it cannot, the daemon falls back to `functionfs`.
 
 `functionfs` builds the gadget via configfs
 (`/sys/kernel/config/usb_gadget/`) using the generic `ffs` function, mounted
