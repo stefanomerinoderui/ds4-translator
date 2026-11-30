@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   ".github/workflows/release.yml": {
-    "mtime": 1795745899.0493422,
-    "seen": 1796004098.1416352,
-    "ast_hash": "8b293906ac174c82e704c0e5939c0433",
+    "mtime": 1796007786.4434962,
+    "seen": 1796008540.3710694,
+    "ast_hash": "a5f39a2c96e871f524b9e310c2bb1231",
     "semantic_hash": ""
   },
   ".github/workflows/tests.yml": {
@@ -666,9 +666,9 @@
     "semantic_hash": ""
   },
   ".github/workflows/kernel.yml": {
-    "mtime": 1795745899.0483422,
-    "seen": 1796004098.1416266,
-    "ast_hash": "df52ad2709fb6a8b648ad4e59261ccc8",
+    "mtime": 1796007786.4436421,
+    "seen": 1796008540.3710651,
+    "ast_hash": "7d9dd81c7394288a35e2a023ab96a083",
     "semantic_hash": ""
   },
   ".github/zizmor.yml": {
@@ -963,6 +963,18 @@
     "mtime": 1796003956.7940593,
     "seen": 1796004098.1420345,
     "ast_hash": "95d203fe41f97191f2b4697eb26ed4d0",
+    "semantic_hash": ""
+  },
+  ".github/workflows/kernel-vm.yml": {
+    "mtime": 1796007786.3797581,
+    "seen": 1796008540.371062,
+    "ast_hash": "68a1862c1321c88b2e9bcabbb0a29b47",
+    "semantic_hash": ""
+  },
+  "tests/kernel/check-config.sh": {
+    "mtime": 1796008037.8927147,
+    "seen": 1796008540.37117,
+    "ast_hash": "7b504e01e7e7dbb08c137f156d867933",
     "semantic_hash": ""
   }
 }
