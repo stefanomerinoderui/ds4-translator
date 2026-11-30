@@ -4425,9 +4425,10 @@ int main(int argc, char* argv[]) {
                     if (vdev_ready_for_io()) {
                         emit_input_report(target_type, in, has_real_battery);
                         if (g_has_test_subscribers) {
-                            // Translation cost only: the write to the emulated
-                            // device has returned, what the game does with it
-                            // afterwards is beyond anything measurable here.
+                            // Translation cost only: the report has been handed to
+                            // the kernel (on FunctionFS, submitted to the UDC). Its
+                            // transfer to the host is not included; measure that
+                            // with tests/hardware/e2e-latency.py.
                             auto spent = std::chrono::duration_cast<std::chrono::microseconds>(
                                              std::chrono::steady_clock::now() - report_time).count();
                             uint32_t spent_us = spent > 0 ? static_cast<uint32_t>(spent) : 0;

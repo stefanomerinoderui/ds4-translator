@@ -144,9 +144,9 @@
     "semantic_hash": ""
   },
   "src/main.cpp": {
-    "mtime": 1796004082.8238065,
-    "seen": 1796004098.141787,
-    "ast_hash": "3ab9183f35ef19b4463fec40a9317417",
+    "mtime": 1796018304.6335847,
+    "seen": 1796018387.2981608,
+    "ast_hash": "a21af58c2ebb32425558654fb8a846d1",
     "semantic_hash": ""
   },
   "src/paths.h": {
@@ -552,9 +552,9 @@
     "semantic_hash": "2d215fb8a6c72dea9ad8ffd3125053c5"
   },
   "README.md": {
-    "mtime": 1795745899.0513422,
-    "seen": 1796004098.1421874,
-    "ast_hash": "aaae91dccb4870fbb3cbef085ff1adff",
+    "mtime": 1796018304.6345472,
+    "seen": 1796018387.2983086,
+    "ast_hash": "47edc11d6c53254ca450c233be4cabfe",
     "semantic_hash": ""
   },
   "docs/how-it-works.md": {
@@ -822,9 +822,9 @@
     "semantic_hash": ""
   },
   "tests/kernel/run-vm.sh": {
-    "mtime": 1796004091.5263972,
-    "seen": 1796004098.141917,
-    "ast_hash": "830959799ce523c3685f21010e68f453",
+    "mtime": 1796013153.534885,
+    "seen": 1796018109.4366732,
+    "ast_hash": "1e955ce8e804fc7f11b27b7f687dd8f6",
     "semantic_hash": ""
   },
   "tests/kernel/sdl-rumble.c": {
@@ -852,9 +852,9 @@
     "semantic_hash": ""
   },
   "tests/kernel/test-hotswap.sh": {
-    "mtime": 1795745899.0753424,
-    "seen": 1796004098.141938,
-    "ast_hash": "454a25cd9e00c28ca886b6d83c6e560d",
+    "mtime": 1796013153.5350835,
+    "seen": 1796018109.4366806,
+    "ast_hash": "2e71fcb66c9ea16aa2b06a28477cdf6c",
     "semantic_hash": ""
   },
   "tests/kernel/test-virtual.sh": {
@@ -975,6 +975,12 @@
     "mtime": 1796008037.8927147,
     "seen": 1796008540.37117,
     "ast_hash": "7b504e01e7e7dbb08c137f156d867933",
+    "semantic_hash": ""
+  },
+  "tests/hardware/e2e-latency.py": {
+    "mtime": 1796018101.5687342,
+    "seen": 1796018109.436652,
+    "ast_hash": "267439de532c60b75cce42e83bbc9a6b",
     "semantic_hash": ""
   }
 }

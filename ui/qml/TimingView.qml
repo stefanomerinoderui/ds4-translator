@@ -77,7 +77,7 @@ ColumnLayout {
         visible: InputMonitor.measured && !InputMonitor.measuring
         Layout.fillWidth: true
         wrapMode: Text.Wrap
-        text: qsTr("Translation delay is the daemon's own share: from having read a report off the physical controller to having written the emulated one. It does not include what the game does with it afterwards, or the controller's own radio latency.")
+        text: qsTr("Translation delay is the daemon's own share: from having read a report off the physical controller to having handed the emulated one to the kernel. It does not include the transfer to the game, what the game does with it afterwards, or the controller's own radio latency.")
         opacity: 0.75
     }
 }
