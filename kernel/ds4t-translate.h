@@ -3,9 +3,9 @@
 #define DS4T_TRANSLATE_H
 
 /*
- * Report translation for the "kernel" emulation backend: parse what a
- * physical DualShock 4 sends, repack it as the DS4 or DualSense the virtual
- * device presents, and build the output reports that go back to the pad.
+ * Report translation for the "kernel" and "kernel-usb" emulation backends:
+ * parse what a physical DualShock 4 sends, repack it as the DS4, DualSense or
+ * Xbox 360 pad the virtual device presents, and read what the host sends back.
  *
  * Pure functions on byte buffers, no kernel services beyond crc32 and byte
  * order helpers, so the same file also builds in user space where the unit
@@ -33,6 +33,7 @@ extern "C" {
 #define DS4T_BT_INPUT_SIZE	78
 
 #define DS4T_VIRT_REPORT_SIZE	64	/* both virtual DS4 and DualSense */
+#define DS4T_XBOX360_REPORT_SIZE 20	/* fits in DS4T_VIRT_REPORT_SIZE */
 
 #define DS4T_CALIBRATION_SIZE	36	/* feature 0x02 payload, USB layout */
 
@@ -65,6 +66,13 @@ void ds4t_build_ds4(const struct ds4t_input *in, bool real_battery,
 /* Virtual DualSense report 0x01, 64 bytes into out. */
 void ds4t_build_dualsense(const struct ds4t_input *in, u8 seq,
 			  bool real_battery, u8 out[DS4T_VIRT_REPORT_SIZE]);
+
+/*
+ * Virtual Xbox 360 input report, 20 bytes into out: the wire format xpad
+ * reads (xpad360_process_packet). Stick Y is up-positive, as on the pad.
+ */
+void ds4t_build_xbox360(const struct ds4t_input *in,
+			u8 out[DS4T_XBOX360_REPORT_SIZE]);
 
 void ds4t_decode_ds4_battery(u8 status0, int *percent,
 			     enum ds4t_battery_state *state);
@@ -123,6 +131,14 @@ size_t ds4t_build_feature(bool dualsense, u8 reportnum, const u8 mac_le[6],
  */
 size_t ds4t_build_pad_output(bool bluetooth, const struct ds4t_output *state,
 			     u8 out[DS4T_PAD_OUTPUT_MAX]);
+
+/*
+ * Reads a packet xpad sends an Xbox 360 pad: rumble is 00 08 00 <strong>
+ * <weak> (motor_left is the strong one, as on the DS4). The LED and init
+ * packets have nothing the DS4 can show, so they return 0, as anything else.
+ */
+unsigned int ds4t_parse_xbox360_output(const u8 *data, size_t len,
+				       struct ds4t_output *out);
 
 /*
  * The calibration payload (USB layout) out of a pad's feature report: 0x02,

@@ -276,6 +276,92 @@ void ds4t_build_dualsense(const struct ds4t_input *in, u8 seq,
 	}
 }
 
+/* Xbox 360 input report (xpad's xpad360_process_packet). */
+#define X360_LEN		1	/* 0x14, the report's own length */
+#define X360_BUTTONS0		2	/* d-pad, Start, Back, L3, R3 */
+#define X360_BUTTONS1		3	/* LB, RB, Guide, A, B, X, Y */
+#define X360_TRIGGERS		4
+#define X360_STICKS		6	/* four little-endian s16 */
+
+/* An 8-bit stick axis, 128 centred, as the s16 an Xbox pad reports. */
+static u16 xbox_stick_axis(u8 value, bool invert)
+{
+	int v = ((int)value - 128) * 257;
+
+	if (invert)
+		v = -v;
+	if (v > 32767)
+		v = 32767;
+	if (v < -32768)
+		v = -32768;
+	return (u16)(s16)v;
+}
+
+/* The DS4 hat (0 up, clockwise, 8+ released) as up/down/left/right bits. */
+static u8 xbox_dpad_bits(u8 hat)
+{
+	static const u8 hat_to_dpad[8] = {
+		0x01, 0x01 | 0x08, 0x08, 0x02 | 0x08,
+		0x02, 0x02 | 0x04, 0x04, 0x01 | 0x04,
+	};
+
+	return hat < 8 ? hat_to_dpad[hat] : 0;
+}
+
+void ds4t_build_xbox360(const struct ds4t_input *in,
+			u8 out[DS4T_XBOX360_REPORT_SIZE])
+{
+	const u8 *c = in->common;
+	const u8 *b = c + C_BUTTONS;
+	u16 axes[4];
+	u8 b0, b1;
+	int i;
+
+	memset(out, 0, DS4T_XBOX360_REPORT_SIZE);
+	out[X360_LEN] = DS4T_XBOX360_REPORT_SIZE;
+
+	b0 = xbox_dpad_bits(b[0] & 0x0f);
+	if (b[1] & 0x20)
+		b0 |= 0x10;	/* Options: Start */
+	if (b[1] & 0x10)
+		b0 |= 0x20;	/* Share: Back */
+	if (b[2] & 0x02)
+		b0 |= 0x20;	/* touchpad click: Back */
+	if (b[1] & 0x40)
+		b0 |= 0x40;	/* L3 */
+	if (b[1] & 0x80)
+		b0 |= 0x80;	/* R3 */
+
+	b1 = 0;
+	if (b[1] & 0x01)
+		b1 |= 0x01;	/* L1: LB */
+	if (b[1] & 0x02)
+		b1 |= 0x02;	/* R1: RB */
+	if (b[2] & 0x01)
+		b1 |= 0x04;	/* PS: Guide */
+	if (b[0] & 0x20)
+		b1 |= 0x10;	/* Cross: A */
+	if (b[0] & 0x40)
+		b1 |= 0x20;	/* Circle: B */
+	if (b[0] & 0x10)
+		b1 |= 0x40;	/* Square: X */
+	if (b[0] & 0x80)
+		b1 |= 0x80;	/* Triangle: Y */
+	out[X360_BUTTONS0] = b0;
+	out[X360_BUTTONS1] = b1;
+	out[X360_TRIGGERS] = c[C_Z];
+	out[X360_TRIGGERS + 1] = c[C_RZ];
+
+	axes[0] = xbox_stick_axis(c[C_X], false);
+	axes[1] = xbox_stick_axis(c[C_Y], true);
+	axes[2] = xbox_stick_axis(c[C_RX], false);
+	axes[3] = xbox_stick_axis(c[C_RY], true);
+	for (i = 0; i < 4; i++) {
+		out[X360_STICKS + i * 2] = (u8)axes[i];
+		out[X360_STICKS + i * 2 + 1] = (u8)(axes[i] >> 8);
+	}
+}
+
 void ds4t_decode_ds4_battery(u8 status0, int *percent,
 			     enum ds4t_battery_state *state)
 {
@@ -606,4 +692,16 @@ size_t ds4t_build_pad_output(bool bluetooth, const struct ds4t_output *state,
 	out[76] = (u8)(crc >> 16);
 	out[77] = (u8)(crc >> 24);
 	return DS4T_PAD_OUTPUT_MAX;
+}
+
+#define X360_OUT_RUMBLE_LEN	5	/* 00 08 00 <strong> <weak>, then padding */
+
+unsigned int ds4t_parse_xbox360_output(const u8 *data, size_t len,
+				       struct ds4t_output *out)
+{
+	if (len < X360_OUT_RUMBLE_LEN || data[0] != 0x00 || data[1] != 0x08)
+		return 0;
+	out->motor_left = data[3];
+	out->motor_right = data[4];
+	return DS4T_OUT_RUMBLE;
 }

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ds4t-translate.h"
+#include "translate.h"
 
 namespace {
 
@@ -139,6 +140,33 @@ TEST(KernelTranslate, Regression_BuildersClampTheTouchCount) {
         EXPECT_EQ(0, std::memcmp(out, ds4_ref, sizeof(out))) << "num_touch=" << int(count);
         ds4t_build_dualsense(&k, 0, true, out);
         EXPECT_EQ(0, std::memcmp(out, ds5_ref, sizeof(out))) << "num_touch=" << int(count);
+    }
+}
+
+// The Xbox 360 report is still built by the daemon for its FunctionFS gadget
+// (src/translate.cpp); the kernel-usb gadget must present the same bytes.
+TEST(KernelTranslate, Xbox360MatchesDaemon) {
+    for (uint8_t seed = 0; seed < 32; ++seed) {
+        for (uint8_t hat = 0; hat < 16; ++hat) {
+            auto usb = usb_report(seed, 0);
+            usb[1 + 4] = uint8_t((usb[1 + 4] & 0xF0) | hat);
+            if (seed == 0) {
+                // The clamps: full deflection both ways on every stick.
+                usb[1] = 0;
+                usb[2] = 255;
+                usb[3] = 255;
+                usb[4] = 0;
+            }
+            ds4t_input k;
+            ASSERT_EQ(0, ds4t_parse_input(usb.data(), usb.size(), &k));
+
+            uint8_t want[XBOX360_REPORT_SIZE], got[DS4T_XBOX360_REPORT_SIZE];
+            static_assert(sizeof(want) == sizeof(got), "same wire format");
+            build_xbox360_report(input_common(k), want);
+            ds4t_build_xbox360(&k, got);
+            EXPECT_EQ(0, std::memcmp(want, got, sizeof(want)))
+                << "seed=" << int(seed) << " hat=" << int(hat);
+        }
     }
 }
 
