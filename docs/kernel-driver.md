@@ -487,7 +487,7 @@ access, by design. This is already true of the `unlink` method.
      Bluetooth/USB switch on it too.
    - **The Xbox 360 on `kernel-usb`** (`ds4-ctl set-backend xbox kernel-usb`,
      `set-type xbox360`, falls back to `functionfs`). Done in the VM, and
-     confirmed with a physical DS4: games detect the pad and it plays; see
+     confirmed with a physical DS4: games detect the pad, rumble works; see
      [Xbox pads in the kernel](#xbox-pads-in-the-kernel). A third virtual
      type (`DS4T_VIRTUAL_XBOX360`, refused without `DS4T_VIRTUAL_F_USB`;
      added without an ABI bump, since an older module refuses it with
@@ -527,8 +527,8 @@ access, by design. This is already true of the `unlink` method.
   game's own rumble and LED state.
 
 - **The Xbox 360 on `kernel-usb` in games.** Tested with a physical DS4 on
-  2026-11-30: games detect the pad and take its input. Not yet recorded:
-  which titles, rumble in a game, the pad on Bluetooth against USB, Steam
+  2026-11-30: games detect the pad and take its input, and rumble works in
+  Rocket League. Not yet recorded: the pad on Bluetooth against USB, Steam
   Input, and whether the input jitter it was meant to cut is measurable at
   all (evdev timestamps, `functionfs` against `kernel-usb`, with the machine
   under load).
