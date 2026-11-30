@@ -127,6 +127,8 @@ __u32 virtual_type_value(DriverVirtualType type) {
     switch (type) {
         case DriverVirtualType::DualSense: return DS4T_VIRTUAL_DUALSENSE;
         case DriverVirtualType::Xbox360: return DS4T_VIRTUAL_XBOX360;
+        case DriverVirtualType::XboxOne: return DS4T_VIRTUAL_XBOXONE;
+        case DriverVirtualType::XboxSeries: return DS4T_VIRTUAL_XBOXSERIES;
         default: return DS4T_VIRTUAL_DS4;
     }
 }
@@ -150,8 +152,8 @@ bool driver_transport_create_virtual(int control_fd, DriverVirtualType type, boo
             std::cerr << " (no ds4t-gadget module: a kernel without USB gadget support?)";
         } else if (usb && err == EBUSY) {
             std::cerr << " (no free UDC: is dummy_hcd loaded, and is another gadget using it?)";
-        } else if (type == DriverVirtualType::Xbox360 && err == EINVAL) {
-            std::cerr << " (a module too old for the Xbox 360 pad?)";
+        } else if (type != DriverVirtualType::Ds4 && type != DriverVirtualType::DualSense && err == EINVAL) {
+            std::cerr << " (a module too old for this Xbox pad?)";
         }
         std::cerr << std::endl;
         return false;

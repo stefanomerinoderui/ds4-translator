@@ -2151,8 +2151,7 @@ static std::string read_name_config(ControllerType type) {
 BackendType backend_type = BACKEND_UHID;
 BackendType backend_for_ds4 = BACKEND_FUNCTIONFS;
 BackendType backend_for_dualsense = BACKEND_UHID;
-// One setting for the three Xbox types (functionfs or kernel-usb); only the
-// Xbox 360 has a kernel-usb implementation so far.
+// One setting for the three Xbox types (functionfs or kernel-usb).
 BackendType backend_for_xbox = BACKEND_FUNCTIONFS;
 // Custom name overrides for the reported controller name, empty = use each
 // backend's own hardcoded default. Independent per type, same as the
@@ -2356,12 +2355,14 @@ static bool create_kernel_virtual(ControllerType type, const std::string& custom
         return false;
     }
     const bool dualsense = (type == TYPE_DUALSENSE);
-    const bool xbox360 = (type == TYPE_XBOX360);
-    const DriverVirtualType vtype = xbox360 ? DriverVirtualType::Xbox360
-                                  : dualsense ? DriverVirtualType::DualSense
-                                              : DriverVirtualType::Ds4;
+    const bool xbox = controller_type_is_xbox(type);
+    const DriverVirtualType vtype = type == TYPE_XBOX360      ? DriverVirtualType::Xbox360
+                                  : type == TYPE_XBOXONE      ? DriverVirtualType::XboxOne
+                                  : type == TYPE_XBOXSERIES   ? DriverVirtualType::XboxSeries
+                                  : dualsense                 ? DriverVirtualType::DualSense
+                                                              : DriverVirtualType::Ds4;
     std::string name = custom_name;
-    if (xbox360) {
+    if (xbox) {
         name.clear(); // xpad names it from its own table; the module sends Microsoft's strings
     } else if (name.empty() && usb) {
         name = dualsense ? "DualSense Wireless Controller" : "Wireless Controller";
@@ -2373,7 +2374,7 @@ static bool create_kernel_virtual(ControllerType type, const std::string& custom
                                          g_phy_hid_id)) {
         return false;
     }
-    std::cout << "Virtual " << (xbox360 ? "Xbox 360" : "USB") << " Controller created by the kernel module"
+    std::cout << "Virtual " << (xbox ? controller_type_name(type) : "USB") << " Controller created by the kernel module"
               << (usb ? " (USB gadget)." : ".") << std::endl;
     g_kernel_vdev = true;
     g_vdev_exists = true;
@@ -2391,13 +2392,8 @@ static bool create_virtual_device_backend(ControllerType type) {
     select_virtual_mac(type);
     functionfs_set_mac(g_virtual_mac_le, g_virtual_mac_str.c_str());
 
-    // Only the Xbox 360 has a kernel-usb implementation; the GIP pads (and
-    // anything that is not a USB-device backend) stay on functionfs.
-    if (controller_type_is_xbox(type) && !(type == TYPE_XBOX360 && backend_type == BACKEND_KERNEL_USB)) {
-        if (backend_type == BACKEND_KERNEL_USB) {
-            std::cout << "kernel-usb emulates only the Xbox 360 so far; " << controller_type_name(type)
-                      << " uses functionfs." << std::endl;
-        }
+    // The Xbox pads are USB devices only: functionfs or kernel-usb.
+    if (controller_type_is_xbox(type) && backend_type != BACKEND_KERNEL_USB) {
         backend_type = BACKEND_FUNCTIONFS;
     }
 
@@ -3922,10 +3918,6 @@ int main(int argc, char* argv[]) {
                             } else {
                                 response = "OK: Xbox backend set to " + std::string(backend_type_name(want_backend)) +
                                            " (applies next time emulation type is switched to an Xbox type)";
-                            }
-                            if (want_backend == BACKEND_KERNEL_USB) {
-                                response += "\nNote: kernel-usb emulates only the Xbox 360 so far; Xbox One S and "
-                                            "Series X|S keep using functionfs.";
                             }
                         } else {
                             response = "Xbox already set to use backend " + std::string(backend_type_name(want_backend));

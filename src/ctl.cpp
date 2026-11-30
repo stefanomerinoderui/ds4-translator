@@ -40,8 +40,7 @@ static void print_usage() {
     std::cout << "                                   see a real USB pad as with functionfs (falls back to" << std::endl;
     std::cout << "                                   functionfs without it)." << std::endl;
     std::cout << "  set-backend xbox <functionfs|kernel-usb>   The same for the Xbox types (default" << std::endl;
-    std::cout << "                                   functionfs). kernel-usb emulates only the Xbox 360 so" << std::endl;
-    std::cout << "                                   far; Xbox One S and Series X|S keep using functionfs." << std::endl;
+    std::cout << "                                   functionfs)." << std::endl;
     std::cout << "  set-name <ds4|dualsense> <name>  Override the controller name/product string reported to" << std::endl;
     std::cout << "                                   the OS (recreates the device if that type is currently" << std::endl;
     std::cout << "                                   active -- brief input interruption -- otherwise just" << std::endl;

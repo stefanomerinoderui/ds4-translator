@@ -165,6 +165,8 @@ TEST_F(DriverTransportTest, VirtualControllerCallsFailOnAnythingButTheControlNod
     EXPECT_FALSE(driver_transport_create_virtual(fd, DriverVirtualType::Ds4, false, "pad", "74:e7:d6:3a:47:e8", ""));
     EXPECT_FALSE(driver_transport_create_virtual(fd, DriverVirtualType::Ds4, true, "pad", "74:e7:d6:3a:47:e8", ""));
     EXPECT_FALSE(driver_transport_create_virtual(fd, DriverVirtualType::Xbox360, true, "", "74:e7:d6:3a:47:e8", ""));
+    EXPECT_FALSE(driver_transport_create_virtual(fd, DriverVirtualType::XboxOne, true, "", "74:e7:d6:3a:47:e8", ""));
+    EXPECT_FALSE(driver_transport_create_virtual(fd, DriverVirtualType::XboxSeries, true, "", "74:e7:d6:3a:47:e8", ""));
     EXPECT_FALSE(driver_transport_link_virtual(fd, kHidId));
     const uint8_t report[64] = {0x01};
     EXPECT_FALSE(driver_transport_inject(fd, report, sizeof(report)));

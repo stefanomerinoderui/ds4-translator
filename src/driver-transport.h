@@ -40,9 +40,9 @@ bool driver_transport_claim(int control_fd);
 // Hands every pad back to its regular driver.
 void driver_transport_detach(int control_fd);
 
-// The pad the module's virtual controller presents. Xbox360 is a vendor-class
-// USB device that xpad binds, so it needs `usb`.
-enum class DriverVirtualType { Ds4, DualSense, Xbox360 };
+// The pad the module's virtual controller presents. The Xbox pads are
+// vendor-class USB devices that xpad binds, so they need `usb`.
+enum class DriverVirtualType { Ds4, DualSense, Xbox360, XboxOne, XboxSeries };
 
 // The module's own virtual controller (the "kernel" and "kernel-usb" emulation
 // backends): it translates the claimed pad's input itself, relays rumble/LED
