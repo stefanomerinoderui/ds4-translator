@@ -33,6 +33,9 @@ check "set-name stores a custom name" "Test Pad" "$CTL" set-name ds4 "Test Pad"
 check "status reflects the name" "DS4 Name: Test Pad" "$CTL" status
 check "set-name --reset restores the default" "Sony Computer Entertainment Wireless Controller" "$CTL" set-name ds4 --reset
 check "set-backend accepted" "OK" "$CTL" set-backend dualsense functionfs
+check "set-backend xbox kernel-usb accepted" "OK: Xbox backend set to kernel-usb" "$CTL" set-backend xbox kernel-usb
+check "status reflects the Xbox backend" "Xbox Backend: kernel-usb" "$CTL" status
+check "daemon rejects an Xbox backend it cannot present" "Unknown command" raw "set-backend xbox uhid"
 check "set-mac-squat accepted" "MAC squat" "$CTL" set-mac-squat on
 
 # Daemon-side validation must hold even if a client skips its own checks.

@@ -39,6 +39,9 @@ static void print_usage() {
     std::cout << "                                   a USB gadget on dummy_hcd (ds4t-gadget module), so games" << std::endl;
     std::cout << "                                   see a real USB pad as with functionfs (falls back to" << std::endl;
     std::cout << "                                   functionfs without it)." << std::endl;
+    std::cout << "  set-backend xbox <functionfs|kernel-usb>   The same for the Xbox types (default" << std::endl;
+    std::cout << "                                   functionfs). kernel-usb emulates only the Xbox 360 so" << std::endl;
+    std::cout << "                                   far; Xbox One S and Series X|S keep using functionfs." << std::endl;
     std::cout << "  set-name <ds4|dualsense> <name>  Override the controller name/product string reported to" << std::endl;
     std::cout << "                                   the OS (recreates the device if that type is currently" << std::endl;
     std::cout << "                                   active -- brief input interruption -- otherwise just" << std::endl;
@@ -873,9 +876,11 @@ int main(int argc, char* argv[]) {
             // scripts started forwarding every prior word instead of just
             // the command name.
             if (argc <= 3) {
-                print_completions("ds4 dualsense");
+                print_completions(ds4ipc::join_values(ds4ipc::backend_controller_values()));
             } else if (argc == 4) {
-                print_completions(ds4ipc::join_values(ds4ipc::backend_values()));
+                const bool xbox = std::string(argv[3]) == "xbox";
+                print_completions(ds4ipc::join_values(xbox ? ds4ipc::xbox_backend_values()
+                                                           : ds4ipc::backend_values()));
             }
         } else if (target == "set-name") {
             // Same shape as set-backend for the first argument; the second
@@ -972,7 +977,8 @@ int main(int argc, char* argv[]) {
     if (cmd == "set-backend") {
         if (argc < 4) {
             std::cerr << "Error: set-backend requires <ds4|dualsense> <backend> ("
-                      << ds4ipc::join_values(ds4ipc::backend_values()) << ")" << std::endl;
+                      << ds4ipc::join_values(ds4ipc::backend_values()) << ") or xbox <backend> ("
+                      << ds4ipc::join_values(ds4ipc::xbox_backend_values()) << ")" << std::endl;
             return 1;
         }
         full_cmd = ds4ipc::build_set_backend(argv[2], argv[3], &build_error);

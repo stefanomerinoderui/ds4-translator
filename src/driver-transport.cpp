@@ -121,11 +121,23 @@ bool copy_field(char (&field)[N], const std::string& value, const char* what) {
 
 } // namespace
 
-bool driver_transport_create_virtual(int control_fd, bool dualsense, bool usb, const std::string& name,
+namespace {
+
+__u32 virtual_type_value(DriverVirtualType type) {
+    switch (type) {
+        case DriverVirtualType::DualSense: return DS4T_VIRTUAL_DUALSENSE;
+        case DriverVirtualType::Xbox360: return DS4T_VIRTUAL_XBOX360;
+        default: return DS4T_VIRTUAL_DS4;
+    }
+}
+
+} // namespace
+
+bool driver_transport_create_virtual(int control_fd, DriverVirtualType type, bool usb, const std::string& name,
                                      const std::string& mac, const std::string& hid_id) {
     struct ds4t_virtual_cfg cfg;
     memset(&cfg, 0, sizeof(cfg));
-    cfg.type = dualsense ? DS4T_VIRTUAL_DUALSENSE : DS4T_VIRTUAL_DS4;
+    cfg.type = virtual_type_value(type);
     cfg.flags = usb ? DS4T_VIRTUAL_F_USB : 0;
     if (!copy_field(cfg.name, name, "controller name") || !copy_field(cfg.mac, mac, "MAC") ||
         !copy_field(cfg.hid_id, hid_id, "HID id")) {
@@ -138,6 +150,8 @@ bool driver_transport_create_virtual(int control_fd, bool dualsense, bool usb, c
             std::cerr << " (no ds4t-gadget module: a kernel without USB gadget support?)";
         } else if (usb && err == EBUSY) {
             std::cerr << " (no free UDC: is dummy_hcd loaded, and is another gadget using it?)";
+        } else if (type == DriverVirtualType::Xbox360 && err == EINVAL) {
+            std::cerr << " (a module too old for the Xbox 360 pad?)";
         }
         std::cerr << std::endl;
         return false;

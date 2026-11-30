@@ -67,9 +67,14 @@ bool send_command(const std::string &command, std::string &out_response,
 // ----------------------------------------------------------------- protocol
 
 // Accepted argument values, in the order front-ends should offer them.
-const std::vector<std::string> &controller_values();  // set-backend/set-name
+const std::vector<std::string> &controller_values();  // set-name
 const std::vector<std::string> &type_values();        // set-type
-const std::vector<std::string> &backend_values();     // set-backend
+const std::vector<std::string> &backend_values();     // set-backend ds4|dualsense
+// set-backend's first argument: the Sony types, plus "xbox" for all three
+// Xbox types, which take only xbox_backend_values() (vendor-class USB
+// devices: there is no uhid or bare-HID kernel pad for them).
+const std::vector<std::string> &backend_controller_values();
+const std::vector<std::string> &xbox_backend_values();
 const std::vector<std::string> &hide_method_values(); // set-hide-method
 const std::vector<std::string> &toggle_values();      // set-mac-squat
 
