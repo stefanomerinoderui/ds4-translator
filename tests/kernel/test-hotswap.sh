@@ -125,7 +125,9 @@ scenario() { # <title> <backend> [ds4-ctl command...]
     if [ $# -gt 0 ]; then
         "$DS4CTL" "$@" >/tmp/ctl.log 2>&1
         [ "$1" = set-type ] && [ "$2" = dualsense ] && name=$DS5_NAME
-        check "after '$*' the emulated pad still follows USB" pad_shows "$name" "$USB_STATE" 10
+        # A type change recreates the emulated pad; 20 s leaves room for a
+        # debug kernel (KASAN, lockdep), where hid-playstation's probe is slow.
+        check "after '$*' the emulated pad still follows USB" pad_shows "$name" "$USB_STATE" 20
     fi
 
     unplug_usb
