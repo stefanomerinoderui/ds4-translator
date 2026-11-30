@@ -20,7 +20,7 @@ set(DS4_UI_STRICT_WARNINGS
 # has no tray API.
 # Svg: the live view's controller artwork is an SVG, which Image can only
 # load when the Qt SVG image-format plugin is present.
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Widgets Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Widgets Svg DBus)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
@@ -39,6 +39,8 @@ qt_add_executable(ds4-translator-ui
     src/ipcclient.h
     src/trayicon.cpp
     src/trayicon.h
+    src/trayhost.cpp
+    src/trayhost.h
     src/singleinstance.cpp
     src/singleinstance.h
     ${DS4_SHARED_DIR}/ipc-client.cpp
@@ -66,6 +68,7 @@ qt_add_qml_module(ds4-translator-ui
         qml/CalibrationPage.qml
         qml/CalibrationWizard.qml
         qml/StickDials.qml
+        qml/PageColumn.qml
     SOURCES
         src/daemoncontroller.h
         src/daemoncontroller.cpp
@@ -90,7 +93,7 @@ qt_add_resources(ds4-translator-ui "controller_art"
 
 set_source_files_properties(
     src/main.cpp src/ipcclient.cpp src/daemoncontroller.cpp
-    src/trayicon.cpp src/appcontroller.cpp src/inputmonitor.cpp
+    src/trayicon.cpp src/trayhost.cpp src/appcontroller.cpp src/inputmonitor.cpp
     src/singleinstance.cpp src/calibrationcontroller.cpp src/circularitytest.cpp
     ${DS4_SHARED_DIR}/ipc-client.cpp ${DS4_SHARED_DIR}/stick-coverage.cpp
     PROPERTIES COMPILE_OPTIONS "${DS4_UI_STRICT_WARNINGS}"
@@ -106,6 +109,7 @@ target_link_libraries(ds4-translator-ui PRIVATE
     Qt6::QuickControls2
     Qt6::Widgets
     Qt6::Svg
+    Qt6::DBus
 )
 
 include(GNUInstallDirs)

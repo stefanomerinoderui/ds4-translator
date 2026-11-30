@@ -10,7 +10,8 @@ ApplicationWindow {
     height: 720
     minimumWidth: 480
     minimumHeight: 560
-    // Started with --background: the applet is running, so the window waits
+    // Started hidden (--background, --autostart, or the start minimized
+    // preference): the applet is running, so the window waits
     // in the tray until the user asks for it.
     visible: !AppController.startHidden
 
@@ -27,6 +28,15 @@ ApplicationWindow {
     Connections {
         target: AppController
         function onShowWindowRequested() {
+            // A window Qt counts as shown can still have nothing on screen:
+            // shown during login, before the compositor had a real output,
+            // it may never have been mapped, and show() on it does nothing.
+            // Hiding it first makes show() map a fresh one. A window that is
+            // merely covered or on another workspace is re-opened here too,
+            // which is what asking for it from a launcher or the tray means.
+            if (window.visible && !window.active) {
+                window.hide();
+            }
             window.show();
             window.raise();
             window.requestActivate();

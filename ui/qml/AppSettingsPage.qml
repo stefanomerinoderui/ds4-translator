@@ -11,8 +11,7 @@ ScrollView {
 
     contentWidth: availableWidth
 
-    ColumnLayout {
-        width: parent.width
+    PageColumn {
         spacing: 16
 
         GroupBox {
@@ -87,9 +86,30 @@ ScrollView {
                 }
 
                 Switch {
+                    text: qsTr("Start minimized to the tray")
+                    checked: AppController.startMinimized
+                    // Hidden at startup only makes sense with an icon to
+                    // bring the window back from.
+                    enabled: AppController.trayEnabled
+                    onToggled: {
+                        AppController.startMinimized = checked;
+                        checked = Qt.binding(() => AppController.startMinimized);
+                    }
+                }
+
+                Label {
+                    text: AppController.trayEnabled
+                        ? qsTr("The window stays hidden at startup until you click the tray icon.")
+                        : qsTr("Requires the tray icon.")
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: 8
+                }
+
+                Switch {
                     text: qsTr("Start the applet on login")
                     checked: AppController.autostartEnabled
-                    // Autostart runs the applet with --background, which
+                    // Autostart runs the applet hidden in the tray, which
                     // needs somewhere to sit.
                     enabled: AppController.trayEnabled
                     onToggled: {

@@ -14,6 +14,7 @@ namespace {
 // property names ever change.
 const char *const kTrayEnabledKey = "ui/trayEnabled";
 const char *const kCloseToTrayKey = "ui/closeToTray";
+const char *const kStartMinimizedKey = "ui/startMinimized";
 
 // Basename of the XDG autostart entry, without the .desktop suffix. Matches
 // the file the Makefile's uninstall targets clean up.
@@ -28,9 +29,27 @@ AppController::AppController(QObject *parent) : QObject(parent) {
     // Default true: someone who turned the tray icon on wants the applet to
     // outlive the window, which is the whole point of having one.
     m_closeToTray = settings.value(QLatin1String(kCloseToTrayKey), true).toBool();
+    m_startMinimized = settings.value(QLatin1String(kStartMinimizedKey), false).toBool();
     // The autostart state is not stored in QSettings -- the file on disk is
     // the truth, since the user (or a package) can add or remove it directly.
-    m_autostartEnabled = QFileInfo::exists(autostartFilePath());
+    m_autostartEnabled = autostartEntryExists();
+    // Entries written by earlier versions launch with --background, so a
+    // launch left over after the entry is deleted cannot be recognised (see
+    // --autostart in main.cpp). Rewrite them in the current form; best
+    // effort, since the old entry still works.
+    if (m_autostartEnabled) {
+        QFile entry(autostartFilePath());
+        if (entry.open(QIODevice::ReadOnly | QIODevice::Text) &&
+            !entry.readAll().contains(" --autostart")) {
+            entry.close();
+            QString ignored;
+            (void)writeAutostartFile(&ignored);
+        }
+    }
+}
+
+bool AppController::autostartEntryExists() {
+    return QFileInfo::exists(autostartFilePath());
 }
 
 void AppController::setTrayAvailable(bool available) {
@@ -48,21 +67,13 @@ void AppController::setTrayEnabled(bool enabled) {
         return;
     }
     m_trayEnabled = enabled;
-
-    QSettings settings;
-    settings.setValue(QLatin1String(kTrayEnabledKey), enabled);
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
-        setSettingsError(tr("Could not save the tray preference to %1.").arg(settings.fileName()));
-    } else {
-        setSettingsError(QString());
-    }
+    saveBool(kTrayEnabledKey, enabled, tr("the tray preference"));
 
     emit trayEnabledChanged();
     emit trayActiveChanged();
     emit hideOnCloseChanged();
 
-    // Autostart launches the applet with --background, which only makes sense
+    // Autostart launches the applet hidden in the tray, which only makes sense
     // with a tray icon to land in; without one the session would just open a
     // settings window at every login.
     if (!enabled) {
@@ -75,18 +86,30 @@ void AppController::setCloseToTray(bool enabled) {
         return;
     }
     m_closeToTray = enabled;
-
-    QSettings settings;
-    settings.setValue(QLatin1String(kCloseToTrayKey), enabled);
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
-        setSettingsError(tr("Could not save the close behaviour to %1.").arg(settings.fileName()));
-    } else {
-        setSettingsError(QString());
-    }
+    saveBool(kCloseToTrayKey, enabled, tr("the close behaviour"));
 
     emit closeToTrayChanged();
     emit hideOnCloseChanged();
+}
+
+void AppController::setStartMinimized(bool enabled) {
+    if (m_startMinimized == enabled) {
+        return;
+    }
+    m_startMinimized = enabled;
+    saveBool(kStartMinimizedKey, enabled, tr("the start minimized preference"));
+    emit startMinimizedChanged();
+}
+
+void AppController::saveBool(const char *key, bool value, const QString &what) {
+    QSettings settings;
+    settings.setValue(QLatin1String(key), value);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        setSettingsError(tr("Could not save %1 to %2.").arg(what, settings.fileName()));
+    } else {
+        setSettingsError(QString());
+    }
 }
 
 QString AppController::autostartFilePath() {
@@ -114,7 +137,7 @@ bool AppController::writeAutostartFile(QString *error) const {
                                  "Type=Application\n"
                                  "Name=DS4 Translator Applet\n"
                                  "Comment=Tray applet for switching the emulated controller type\n"
-                                 "Exec=%1 --background\n"
+                                 "Exec=%1 --autostart\n"
                                  "Icon=input-gaming\n"
                                  "Terminal=false\n"
                                  "NoDisplay=true\n"

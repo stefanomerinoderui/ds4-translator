@@ -8,6 +8,7 @@
 #include "appcontroller.h"
 #include "daemoncontroller.h"
 #include "singleinstance.h"
+#include "trayhost.h"
 #include "trayicon.h"
 
 int main(int argc, char *argv[]) {
@@ -28,9 +29,24 @@ int main(int argc, char *argv[]) {
     QCommandLineOption backgroundOption(
         QStringList{QStringLiteral("b"), QStringLiteral("background")},
         QStringLiteral("Start in the tray without opening the settings window "
-                       "(ignored when the session has no tray)."));
+                       "(the window opens anyway if no tray turns up)."));
     parser.addOption(backgroundOption);
+    QCommandLineOption autostartOption(
+        QStringLiteral("autostart"),
+        QStringLiteral("Launched by the login autostart entry: like --background, but "
+                       "exits at once if that entry has been removed since."));
+    parser.addOption(autostartOption);
     parser.process(app);
+
+    // Turning "start on login" off deletes the entry, but the session may still
+    // launch it: systemd's xdg-autostart-generator turns entries into units
+    // only on a daemon-reload, and the user manager outlives a logout, so the
+    // unit from the deleted file keeps starting the applet at every login
+    // until a reboot. The entry being gone is the user's answer; respect it
+    // here, before a stale launch could even ask a running copy to show.
+    if (parser.isSet(autostartOption) && !AppController::autostartEntryExists()) {
+        return 0;
+    }
 
     // With the applet running, the window is usually hidden rather than
     // closed, so launching the app again means "show me the window I already
@@ -63,18 +79,22 @@ int main(int argc, char *argv[]) {
     // from, so the app behaves like an ordinary one: it always opens a window
     // and quits when that window closes. That is also the default, since the
     // tray is opt-in.
-    appController->setTrayAvailable(TrayIcon::isAvailable());
-    appController->setStartHidden(appController->trayActive() && parser.isSet(backgroundOption));
+    //
+    // Hidden either on request (--background, or --autostart at login) or by the
+    // stored "start minimized" preference. Decided before the tray is known to
+    // be there: at login the panel that hosts it often starts after this app,
+    // and the window is opened later instead if no tray turns up (below).
+    appController->setStartHidden(appController->trayEnabled() &&
+                                  (parser.isSet(backgroundOption) || parser.isSet(autostartOption) ||
+                                   appController->startMinimized()));
 
     // Owned here rather than parented to the application object so it is
-    // destroyed (and the icon withdrawn) on every exit path. Built whenever
+    // destroyed (and the icon withdrawn) on every exit path. Built as soon as
     // the session has a tray at all, even if the preference is off: showing
     // and hiding one icon is cheaper and less fragile than creating and
     // destroying the object as the user toggles the setting.
     std::unique_ptr<TrayIcon> trayIcon;
-    if (appController->trayAvailable()) {
-        trayIcon = std::make_unique<TrayIcon>(daemonController, appController);
-    }
+    TrayHost trayHost;
 
     const auto applyTrayState = [&app, appController, &trayIcon]() {
         if (trayIcon) {
@@ -94,6 +114,25 @@ int main(int argc, char *argv[]) {
         QObject::connect(appController, &AppController::closeToTrayChanged, &app, applyTrayState);
     applyTrayState();
 
+    // The icon object is created before the tray is reported available, so
+    // the state change above finds it in place.
+    const QMetaObject::Connection trayHostConnection = QObject::connect(
+        &trayHost, &TrayHost::availableChanged, appController,
+        [&trayIcon, &trayHost, appController, daemonController]() {
+            if (trayHost.isAvailable() && !trayIcon) {
+                trayIcon = std::make_unique<TrayIcon>(daemonController, appController);
+            }
+            appController->setTrayAvailable(trayHost.isAvailable());
+        });
+    // Started hidden but no tray came up: open the window rather than leave
+    // the app running with no way to reach it.
+    const QMetaObject::Connection trayWaitConnection =
+        QObject::connect(&trayHost, &TrayHost::settled, appController, [&trayHost, appController]() {
+            if (!trayHost.isAvailable() && appController->startHidden()) {
+                appController->requestShowWindow();
+            }
+        });
+
     // Another launch asking for the window: the same request the tray menu's
     // "Settings…" entry makes.
     const QMetaObject::Connection showRequestConnection = QObject::connect(
@@ -102,6 +141,8 @@ int main(int argc, char *argv[]) {
 
     engine.loadFromModule("Ds4Translator", "Main");
     const auto dropConnections = [&]() {
+        QObject::disconnect(trayHostConnection);
+        QObject::disconnect(trayWaitConnection);
         QObject::disconnect(trayStateConnection);
         QObject::disconnect(closeBehaviourConnection);
         QObject::disconnect(showRequestConnection);
@@ -110,6 +151,9 @@ int main(int argc, char *argv[]) {
         dropConnections();
         return 1;
     }
+
+    // After the window exists: settling without a tray asks it to show.
+    trayHost.start();
 
     const int status = app.exec();
     dropConnections();
