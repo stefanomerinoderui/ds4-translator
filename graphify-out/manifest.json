@@ -462,15 +462,15 @@
     "semantic_hash": "4885cebf4449f1a303e61a212742a6e7"
   },
   "ui/src/appcontroller.cpp": {
-    "mtime": 1795873520.4597704,
-    "seen": 1795873624.477755,
-    "ast_hash": "055d8cc0077065b63b538c23f9ffb1b3",
+    "mtime": 1796001082.1906517,
+    "seen": 1796001112.2967832,
+    "ast_hash": "9bb17fd0aaca420cc07f1684f2e97db2",
     "semantic_hash": ""
   },
   "ui/src/appcontroller.h": {
-    "mtime": 1795873516.306488,
-    "seen": 1795873624.4777563,
-    "ast_hash": "75970f2382294798dae6c89184f9b7f6",
+    "mtime": 1796001077.1231284,
+    "seen": 1796001112.2967877,
+    "ast_hash": "49283c2699abc088bfc512963104c226",
     "semantic_hash": ""
   },
   "ui/src/daemoncontroller.cpp": {
@@ -510,9 +510,9 @@
     "semantic_hash": "25fcb196ac6570c0e6645ce756d4427a"
   },
   "ui/src/main.cpp": {
-    "mtime": 1795962445.0567546,
-    "seen": 1795962455.799912,
-    "ast_hash": "20d1c3e64644508540f305b375ee4f80",
+    "mtime": 1796001077.1242955,
+    "seen": 1796001112.2968342,
+    "ast_hash": "acd3cb7df925f3afcb2e65a79774d3fc",
     "semantic_hash": ""
   },
   "ui/src/singleinstance.cpp": {
