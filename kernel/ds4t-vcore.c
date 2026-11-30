@@ -7,7 +7,8 @@
  * handed to the frontend; what the host sends back (rumble, LED) is relayed to
  * the pad, and feature reports are answered from the tables below, with the
  * pad's own IMU calibration when there is one, or from a cache of what a USB
- * pad answers itself.
+ * pad answers itself. An emulated Xbox 360 pad has no feature reports and no
+ * light bar: only its input and rumble go through here.
  */
 
 #include <linux/delay.h>
@@ -38,18 +39,21 @@ static DEFINE_MUTEX(ds4t_virt_mutex);	/* create/destroy */
 /*
  * Fills buf with a feature report the core builds; returns its size, -ENOENT
  * for a DS4 one left to the pad (ds4t_virt_cached_feature()), or -EPIPE for
- * one a DualSense does not have. len is the room.
+ * one a DualSense or an Xbox pad does not have. len is the room.
  */
 static int ds4t_virt_feature(struct ds4t_virtual *v, u8 reportnum, u8 *buf,
 			     size_t len)
 {
-	const bool dualsense = v->type != DS4T_VIRTUAL_DS4;
+	const bool dualsense = v->type == DS4T_VIRTUAL_DUALSENSE;
 	u8 cal[DS4T_CALIBRATION_SIZE];
 	bool have_cal = false;
 	u8 report[DS4T_FEATURE_MAX];
 	struct ds4t_pad *pad;
 	unsigned long flags;
 	size_t size;
+
+	if (v->type == DS4T_VIRTUAL_XBOX360)
+		return -EPIPE;	/* an Xbox pad has no feature reports */
 
 	if (!dualsense && (reportnum == 0x02 || reportnum == 0x25)) {
 		spin_lock_irqsave(&v->lock, flags);
@@ -246,10 +250,11 @@ int ds4t_vcore_get_feature_sync(struct ds4t_virtual *v, u8 reportnum, u8 *buf,
 /* ------------------------------------------------------------------ output */
 
 /*
- * Updates the rumble and LED state from an output report hid-playstation
- * built. The LED colour it pushes right after probe is its own default (a
- * player-slot colour), not something a game asked for: skip_next_led drops
- * that one. Returns whether anything the pad shows changed.
+ * Updates the rumble and LED state from an output report the host's driver
+ * (hid-playstation, or xpad) built. The LED colour hid-playstation pushes
+ * right after probe is its own default (a player-slot colour), not something
+ * a game asked for: skip_next_led drops that one. Returns whether anything
+ * the pad shows changed.
  */
 static bool ds4t_virt_parse_output(struct ds4t_virtual *v, const u8 *data,
 				   size_t len)
@@ -257,8 +262,11 @@ static bool ds4t_virt_parse_output(struct ds4t_virtual *v, const u8 *data,
 	struct ds4t_output req = v->out;
 	unsigned int found;
 
-	found = ds4t_parse_output(v->type == DS4T_VIRTUAL_DUALSENSE, data, len,
-				  &req);
+	if (v->type == DS4T_VIRTUAL_XBOX360)
+		found = ds4t_parse_xbox360_output(data, len, &req);
+	else
+		found = ds4t_parse_output(v->type == DS4T_VIRTUAL_DUALSENSE,
+					  data, len, &req);
 	return ds4t_merge_output(found, &req, &v->skip_next_led, &v->out);
 }
 
@@ -324,14 +332,23 @@ EXPORT_SYMBOL_GPL(ds4t_vcore_output);
 static void ds4t_virt_emit(struct ds4t_virtual *v, const struct ds4t_input *in)
 {
 	const bool real_battery = v->src;
+	size_t len = DS4T_VIRT_REPORT_SIZE;
 
 	lockdep_assert_held(&v->input_lock);
-	if (v->type == DS4T_VIRTUAL_DS4)
+	switch (v->type) {
+	case DS4T_VIRTUAL_DS4:
 		ds4t_build_ds4(in, real_battery, v->inbuf);
-	else
+		break;
+	case DS4T_VIRTUAL_DUALSENSE:
 		ds4t_build_dualsense(in, v->seq++, real_battery, v->inbuf);
+		break;
+	default:	/* DS4T_VIRTUAL_XBOX360: no battery, no touchpad */
+		ds4t_build_xbox360(in, v->inbuf);
+		len = DS4T_XBOX360_REPORT_SIZE;
+		break;
+	}
 
-	v->ops->input(v, v->inbuf, DS4T_VIRT_REPORT_SIZE);
+	v->ops->input(v, v->inbuf, len);
 }
 
 void ds4t_virtual_input(struct ds4t_pad *pad, const u8 *data, int size)
@@ -583,9 +600,14 @@ int ds4t_virtual_create(const struct ds4t_virtual_cfg *cfg)
 
 	might_sleep();
 	if (cfg->type != DS4T_VIRTUAL_DS4 &&
-	    cfg->type != DS4T_VIRTUAL_DUALSENSE)
+	    cfg->type != DS4T_VIRTUAL_DUALSENSE &&
+	    cfg->type != DS4T_VIRTUAL_XBOX360)
 		return -EINVAL;
 	if (cfg->flags & ~DS4T_VIRTUAL_F_USB)
+		return -EINVAL;
+	/* Not a HID device: only the USB gadget can present it. */
+	if (cfg->type == DS4T_VIRTUAL_XBOX360 &&
+	    !(cfg->flags & DS4T_VIRTUAL_F_USB))
 		return -EINVAL;
 	/* Outside the mutex: the gadget module's init registers under it. */
 	if ((cfg->flags & DS4T_VIRTUAL_F_USB) && !READ_ONCE(ds4t_usb_front))

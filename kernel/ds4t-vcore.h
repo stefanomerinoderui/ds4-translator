@@ -53,7 +53,7 @@ struct ds4t_vfront_ops {
 struct ds4t_virtual {
 	const struct ds4t_vfront_ops *ops;
 	void *front;		/* the frontend's own state */
-	u32 type;		/* DS4T_VIRTUAL_DS4 or _DUALSENSE */
+	u32 type;		/* DS4T_VIRTUAL_DS4, _DUALSENSE or _XBOX360 */
 	u8 mac_le[6];		/* the pad's address, byte-reversed as on the wire */
 
 	/* Set once ops->start() has returned; input is dropped before. */

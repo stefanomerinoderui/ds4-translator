@@ -5,7 +5,7 @@
 // reports what hid-playstation made of it, as facts on stdout for the test
 // script to check.
 //
-//   virtual-check --type 1|2 --mac XX:.. [--pad-mac XX:..] [--inject]
+//   virtual-check --type 1|2|3 --mac XX:.. [--pad-mac XX:..] [--inject]
 //                 [--rumble] [--hidraw-rumble usb|bt] [--features ID,..]
 //                 [--usb] [--fail-nth N] [--stress SECONDS] [--hold SECONDS]
 //   virtual-check --observe --name NAME [--hold SECONDS] [--watch]
@@ -20,7 +20,9 @@
 // --features reads each feature report (hex IDs) from the virtual pad's hidraw
 // node, the way a game's pad library does, and prints what came back.
 // --usb makes it a USB gadget (the kernel-usb backend; ds4t-gadget loaded, a
-// free UDC): usbhid then names the gamepad "<manufacturer> <product>".
+// free UDC): usbhid then names the gamepad "<manufacturer> <product>". Type 3,
+// the Xbox 360 pad, needs --usb (the module refuses it otherwise) and is found
+// by the name xpad gives it.
 // --fail-nth makes the Nth fault-injection point the create ioctl reaches fail
 // (failslab, a debug kernel's /proc/thread-self/fail-nth), and prints how many
 // were left: 0 means the failure was injected.
@@ -52,6 +54,8 @@
 #include "../../include/uapi/ds4t.h"
 
 #define DEVICE_NAME "ds4t virtual test pad"
+// xpad names a wired Xbox 360 pad (DS4T_VIRTUAL_XBOX360) from its own table.
+#define XBOX360_NAME "Microsoft X-Box 360 pad"
 
 static const char *g_event_name = DEVICE_NAME;
 #define TEST_BIT(bit, arr) ((arr)[(bit) / 8] & (1 << ((bit) % 8)))
@@ -474,7 +478,10 @@ int main(int argc, char **argv)
 
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.type = type;
-	if (usb) {
+	if (type == DS4T_VIRTUAL_XBOX360) {
+		g_event_name = XBOX360_NAME;
+		cfg.flags = usb ? DS4T_VIRTUAL_F_USB : 0;
+	} else if (usb) {
 		cfg.flags = DS4T_VIRTUAL_F_USB;
 		snprintf(usb_name, sizeof(usb_name), "%s %s",
 			 type == DS4T_VIRTUAL_DS4 ? "Sony Computer Entertainment" :
@@ -562,7 +569,7 @@ int main(int argc, char **argv)
 	return 0;
 
 usage:
-	fprintf(stderr, "usage: virtual-check --type 1|2 --mac MAC [--pad-mac MAC] "
+	fprintf(stderr, "usage: virtual-check --type 1|2|3 --mac MAC [--pad-mac MAC] "
 			"[--inject] [--rumble] [--hidraw-rumble usb|bt] [--features ID,..] [--usb] "
 			"[--stress S] [--hold S]\n"
 			"       virtual-check --observe --name NAME [--hold S] [--watch]\n");
