@@ -47,7 +47,6 @@ static bool is_gip_target(int target_type) {
 }
 
 static void* ep0_loop(void *arg);
-static void* out_loop(void *arg);
 
 /* MAC the emulated device advertises: uhid's uniq and the gadget's
  * serialnumber want the string form, DS4/DualSense feature reports 0x10/0x12
@@ -116,6 +115,14 @@ static size_t build_feature_report(int target_type, uint8_t rnum, uint8_t out[DS
 // without changing the struct the C++ side initialises.
 static bool flag_get(const bool *flag) { return __atomic_load_n(flag, __ATOMIC_ACQUIRE); }
 static void flag_set(bool *flag, bool value) { __atomic_store_n(flag, value, __ATOMIC_RELEASE); }
+
+// Run by the ep0 thread on FUNCTIONFS_ENABLE: lets the main loop's
+// functionfs_handle_aio() queue the OUT read now that the endpoint is up.
+static void note_enabled(struct FunctionFSDevice *dev) {
+    __atomic_add_fetch(&dev->enable_gen, 1, __ATOMIC_RELEASE);
+    const uint64_t one = 1;
+    if (write(dev->aio_eventfd, &one, sizeof(one)) < 0) perror("eventfd write (FunctionFS enable)");
+}
 
 static bool write_file_str(const char *path, const char *content) {
     int fd = open(path, O_WRONLY);
@@ -366,10 +373,10 @@ static void handle_setup(struct FunctionFSDevice *dev, const struct usb_ctrlrequ
             if (write(dev->ep0_fd, buf, len) < 0) perror("ep0 write (GET_REPORT)");
             return;
         } else if (setup->bRequest == 0x09) { // SET_REPORT
-            // No rumble/LED parsing here, same as raw-gadget-backend.c's
-            // SET_REPORT case -- the interrupt OUT endpoint (out_loop) is
-            // the path actually used for that; this just drains and acks
-            // the control transfer's data stage so it doesn't stall.
+            // No rumble/LED parsing here: the interrupt OUT endpoint (read in
+            // functionfs_handle_aio) is the path actually used for that; this
+            // just drains and acks the control transfer's data stage so it
+            // doesn't stall.
             if (setup->wLength > 0) {
                 ssize_t rv = read(dev->ep0_fd, buf, setup->wLength < sizeof(buf) ? setup->wLength : sizeof(buf));
                 (void)rv;
@@ -413,6 +420,7 @@ static void* ep0_loop(void *arg) {
             case FUNCTIONFS_ENABLE:
                 DBG("FFS event: ENABLE");
                 flag_set(&dev->configured, true);
+                note_enabled(dev);
                 break;
             case FUNCTIONFS_DISABLE:
                 DBG("FFS event: DISABLE");
@@ -428,66 +436,41 @@ static void* ep0_loop(void *arg) {
     return NULL;
 }
 
-// Reads host->device OUT reports (rumble/LED). The endpoint fd is blocking
-// and f_fs parks read() until the host enables the endpoint, so there is no
-// need to poll `configured` here; functionfs_close() breaks the read with
-// SIGUSR1 (EINTR).
-static void* out_loop(void *arg) {
-    struct FunctionFSDevice *dev = (struct FunctionFSDevice *)arg;
-    uint8_t data[64];
-    int last_errno = 0;
-
-    while (flag_get(&dev->device_open)) {
-        ssize_t rv = read(dev->ep_out_fd, data, sizeof(data));
-        if (rv < 0) {
-            if (errno == EINTR) continue;
-            // ESHUTDOWN: the host disabled the endpoint (unplug, reset); the
-            // next read() waits for it to come back. Anything else is
-            // unexpected: log it once and back off so it cannot spin.
-            if (errno != ESHUTDOWN && errno != last_errno) {
-                perror("read(ep2)");
-                last_errno = errno;
-            }
-            if (errno != ESHUTDOWN) usleep(10000);
-            continue;
+// Decodes a host->device OUT report (rumble/LED) into req; returns the
+// DS4T_OUT_* bits it carries.
+static unsigned int decode_output(int target_type, const uint8_t *data, size_t len, struct ds4t_output *req) {
+    if (target_type == FFS_TARGET_XBOX360) {
+        // Rumble: 00 08 00 <strong> <weak> 00 00 00. LED (01 03 xx) and
+        // everything else is ignored -- there is no lightbar to drive.
+        if (len >= 5 && data[0] == 0x00 && data[1] == 0x08) {
+            req->motor_left = data[3];
+            req->motor_right = data[4];
+            return DS4T_OUT_RUMBLE;
         }
-        last_errno = 0;
-        if (rv == 0) continue;
-
-        struct ds4t_output req = { 0 };
-        unsigned int found = 0;
-        if (dev->target_type == FFS_TARGET_XBOX360) {
-            // Rumble: 00 08 00 <strong> <weak> 00 00 00. LED (01 03 xx) and
-            // everything else is ignored -- there is no lightbar to drive.
-            if (data[0] == 0x00 && data[1] == 0x08 && rv >= 5) {
-                req.motor_left = data[3];
-                req.motor_right = data[4];
-                found = DS4T_OUT_RUMBLE;
-            }
-        } else if (is_gip_target(dev->target_type)) {
-            // GIP rumble: 09 00 <seq> 09 00 <motor mask> <lt> <rt> <strong>
-            // <weak> ... with strong/weak as magnitude/512 (0-127). The
-            // init packets xpad sends on open (power, LED, auth) need no
-            // answer and are ignored along with everything else.
-            if (data[0] == 0x09 && rv >= 10) {
-                req.motor_left = data[8] > 127 ? 255 : (uint8_t)(data[8] * 2);
-                req.motor_right = data[9] > 127 ? 255 : (uint8_t)(data[9] * 2);
-                found = DS4T_OUT_RUMBLE;
-            }
-        } else {
-            found = ds4t_parse_output(dev->target_type == FFS_TARGET_DUALSENSE, data, (size_t)rv, &req);
-        }
-        if (found) apply_virtual_output(found, &req);
+        return 0;
     }
-    return NULL;
+    if (is_gip_target(target_type)) {
+        // GIP rumble: 09 00 <seq> 09 00 <motor mask> <lt> <rt> <strong>
+        // <weak> ... with strong/weak as magnitude/512 (0-127). The init
+        // packets xpad sends on open (power, LED, auth) need no answer and
+        // are ignored along with everything else.
+        if (len >= 10 && data[0] == 0x09) {
+            req->motor_left = data[8] > 127 ? 255 : (uint8_t)(data[8] * 2);
+            req->motor_right = data[9] > 127 ? 255 : (uint8_t)(data[9] * 2);
+            return DS4T_OUT_RUMBLE;
+        }
+        return 0;
+    }
+    return ds4t_parse_output(target_type == FFS_TARGET_DUALSENSE, data, len, req);
 }
 
-// The IN endpoint is written with kernel AIO rather than a blocking write()
-// on a helper thread: the caller's thread submits the packet straight to the
-// UDC when nothing is in flight, and the completion is reaped from the main
-// loop through an eventfd. One report is in flight at most; anything sent
-// meanwhile is staged (queued events, then the newest input report) and goes
-// out from functionfs_handle_in_completion(). No thread hop, no condvar wakeup.
+// Both data endpoints use kernel AIO rather than blocking I/O on helper
+// threads, and their completions are reaped on the main loop through one
+// eventfd. IN: the caller's thread submits the packet straight to the UDC
+// when nothing is in flight; anything sent meanwhile is staged (queued
+// events, then the newest input report) and goes out from
+// functionfs_handle_aio(). OUT: one read stays queued, and the host's report
+// is applied on the main loop like a uhid output event. No thread hops.
 static long sys_io_setup(unsigned int nr, aio_context_t *ctx) { return syscall(SYS_io_setup, nr, ctx); }
 static long sys_io_destroy(aio_context_t ctx) { return syscall(SYS_io_destroy, ctx); }
 static long sys_io_submit(aio_context_t ctx, long n, struct iocb **iocbs) {
@@ -498,13 +481,16 @@ static long sys_io_getevents(aio_context_t ctx, long min_nr, long nr, struct io_
     return syscall(SYS_io_getevents, ctx, min_nr, nr, events, timeout);
 }
 
-// Logs each distinct IN error once rather than once per report.
-static void note_in_result(struct FunctionFSDevice *dev, int err, const char *what) {
+// Logs each distinct endpoint error once rather than once per packet.
+// ESHUTDOWN (the host disabled the function) and EAGAIN (an I/O submitted
+// while it was disabled) are the normal unplug/reset path, not errors.
+static void note_result(int *last_errno, int err, const char *what) {
+    if (err == ESHUTDOWN || err == EAGAIN) err = 0;
     if (err == 0) {
-        dev->in_last_errno = 0;
-    } else if (err != dev->in_last_errno) {
-        (void)fprintf(stderr, "functionfs: %s(ep1): %s\n", what, strerror(err));
-        dev->in_last_errno = err;
+        *last_errno = 0;
+    } else if (err != *last_errno) {
+        (void)fprintf(stderr, "functionfs: %s: %s\n", what, strerror(err));
+        *last_errno = err;
     }
 }
 
@@ -514,7 +500,7 @@ static void note_in_result(struct FunctionFSDevice *dev, int err, const char *wh
 // submitted is dropped, not retried here: the next report or completion
 // tries again, so a persistent error can never become a busy loop.
 static void in_submit_next(struct FunctionFSDevice *dev) {
-    if (dev->in_flight || dev->in_eventfd < 0) return;
+    if (dev->in_flight || dev->aio_eventfd < 0) return;
 
     size_t len;
     if (dev->event_count > 0) {
@@ -537,35 +523,83 @@ static void in_submit_next(struct FunctionFSDevice *dev) {
     dev->in_iocb.aio_buf = (uint64_t)(uintptr_t)dev->in_buf;
     dev->in_iocb.aio_nbytes = len;
     dev->in_iocb.aio_flags = IOCB_FLAG_RESFD;
-    dev->in_iocb.aio_resfd = (uint32_t)dev->in_eventfd;
+    dev->in_iocb.aio_resfd = (uint32_t)dev->aio_eventfd;
     struct iocb *list[1] = { &dev->in_iocb };
-    // ep1 is O_NONBLOCK, so a submit racing FUNCTIONFS_DISABLE fails with
-    // EAGAIN instead of sleeping until the host enables the endpoint again.
-    if (sys_io_submit(dev->in_ctx, 1, list) == 1) {
+    // ep1 is O_NONBLOCK, so a submit racing FUNCTIONFS_DISABLE completes
+    // with EAGAIN instead of sleeping until the host enables it again.
+    if (sys_io_submit(dev->aio_ctx, 1, list) == 1) {
         dev->in_flight = true;
     } else {
-        note_in_result(dev, errno, "io_submit");
+        note_result(&dev->in_last_errno, errno, "io_submit(ep1)");
     }
 }
 
-int functionfs_in_fd(const struct FunctionFSDevice *dev) {
-    return dev->in_eventfd;
+// Keeps one OUT read queued while the host has the function enabled. After a
+// failed read (the host disabled the function, or anything else) it waits
+// for the next FUNCTIONFS_ENABLE rather than resubmitting, so an endpoint
+// that keeps failing can never turn into a busy loop.
+static void out_submit(struct FunctionFSDevice *dev) {
+    if (dev->out_flight || dev->aio_eventfd < 0 || dev->ep_out_fd < 0) return;
+    const unsigned int gen = __atomic_load_n(&dev->enable_gen, __ATOMIC_ACQUIRE);
+    if (dev->out_parked && gen == dev->out_gen) return;
+    if (!flag_get(&dev->configured)) return;
+
+    memset(&dev->out_iocb, 0, sizeof(dev->out_iocb));
+    dev->out_iocb.aio_lio_opcode = IOCB_CMD_PREAD;
+    dev->out_iocb.aio_fildes = (uint32_t)dev->ep_out_fd;
+    dev->out_iocb.aio_buf = (uint64_t)(uintptr_t)dev->out_buf;
+    dev->out_iocb.aio_nbytes = sizeof(dev->out_buf);
+    dev->out_iocb.aio_flags = IOCB_FLAG_RESFD;
+    dev->out_iocb.aio_resfd = (uint32_t)dev->aio_eventfd;
+    struct iocb *list[1] = { &dev->out_iocb };
+    dev->out_gen = gen;
+    dev->out_parked = false;
+    if (sys_io_submit(dev->aio_ctx, 1, list) == 1) {
+        dev->out_flight = true;
+    } else {
+        dev->out_parked = true;
+        note_result(&dev->out_last_errno, errno, "io_submit(ep2)");
+    }
 }
 
-void functionfs_handle_in_completion(struct FunctionFSDevice *dev) {
-    uint64_t ready;
-    if (read(dev->in_eventfd, &ready, sizeof(ready)) != (ssize_t)sizeof(ready)) return;
+int functionfs_aio_fd(const struct FunctionFSDevice *dev) {
+    return dev->aio_eventfd;
+}
 
+static unsigned int out_completed(struct FunctionFSDevice *dev, int64_t res) {
+    dev->out_flight = false;
+    if (res < 0) {
+        dev->out_parked = true;
+        note_result(&dev->out_last_errno, (int)-res, "read(ep2)");
+        return 0;
+    }
+    note_result(&dev->out_last_errno, 0, "read(ep2)");
+    struct ds4t_output req = { 0 };
+    const unsigned int found = decode_output(dev->target_type, dev->out_buf, (size_t)res, &req);
+    return found ? apply_virtual_output(found, &req) : 0;
+}
+
+unsigned int functionfs_handle_aio(struct FunctionFSDevice *dev) {
+    // The count itself is not needed: completions are reaped below until
+    // none is left, and an enable only has to wake this up.
+    uint64_t ready;
+    const ssize_t drained = read(dev->aio_eventfd, &ready, sizeof(ready));
+    (void)drained;
+
+    unsigned int changed = 0;
     struct io_event ev;
     struct timespec no_wait = { 0, 0 };
-    while (sys_io_getevents(dev->in_ctx, 0, 1, &ev, &no_wait) == 1) {
-        dev->in_flight = false;
-        // A transfer the host stopped by disabling the function is not an
-        // error worth reporting; the next enable starts afresh.
-        const int err = ev.res < 0 && ev.res != -ESHUTDOWN ? (int)-ev.res : 0;
-        note_in_result(dev, err, "write");
+    while (sys_io_getevents(dev->aio_ctx, 0, 1, &ev, &no_wait) == 1) {
+        if (ev.obj == (uint64_t)(uintptr_t)&dev->out_iocb) {
+            changed |= out_completed(dev, ev.res);
+        } else {
+            dev->in_flight = false;
+            note_result(&dev->in_last_errno, ev.res < 0 ? (int)-ev.res : 0, "write(ep1)");
+        }
     }
     in_submit_next(dev);
+    out_submit(dev);
+    return changed;
 }
 
 bool functionfs_send_input_report(struct FunctionFSDevice *dev, const uint8_t *data, size_t size) {
@@ -659,12 +693,13 @@ static const struct GadgetIdentity *gadget_identity(int target_type) {
     }
 }
 
-// Cancels and waits for the in-flight IN transfer, if any (so the kernel is
-// done with in_buf), then closes every endpoint file.
+// Cancels and waits for the in-flight transfers, if any (so the kernel is
+// done with in_buf and out_buf), then closes every endpoint file.
 static void release_endpoints(struct FunctionFSDevice *dev) {
-    if (dev->in_ctx) { sys_io_destroy(dev->in_ctx); dev->in_ctx = 0; }
+    if (dev->aio_ctx) { sys_io_destroy(dev->aio_ctx); dev->aio_ctx = 0; }
     dev->in_flight = false;
-    if (dev->in_eventfd >= 0) { close(dev->in_eventfd); dev->in_eventfd = -1; }
+    dev->out_flight = false;
+    if (dev->aio_eventfd >= 0) { close(dev->aio_eventfd); dev->aio_eventfd = -1; }
     if (dev->ep0_fd >= 0) { close(dev->ep0_fd); dev->ep0_fd = -1; }
     if (dev->ep_in_fd >= 0) { close(dev->ep_in_fd); dev->ep_in_fd = -1; }
     if (dev->ep_out_fd >= 0) { close(dev->ep_out_fd); dev->ep_out_fd = -1; }
@@ -684,9 +719,14 @@ bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *
     flag_set(&dev->configured, false);
     dev->target_type = target_type;
     dev->ep0_thread_spawned = false;
-    dev->out_thread_spawned = false;
-    dev->in_ctx = 0;
-    dev->in_eventfd = -1;
+    dev->aio_ctx = 0;
+    dev->aio_eventfd = -1;
+    dev->enable_gen = 0;
+    dev->out_flight = false;
+    // Nothing to read until the host enables the function (enable_gen 1).
+    dev->out_parked = true;
+    dev->out_gen = 0;
+    dev->out_last_errno = 0;
     dev->in_flight = false;
     dev->in_last_errno = 0;
     dev->pending_report_len = 0;
@@ -772,21 +812,23 @@ bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *
         return init_failed(dev);
     }
 
+    // O_NONBLOCK on both: an AIO submit while the host has the function
+    // disabled then completes with EAGAIN instead of sleeping in io_submit().
     dev->ep_in_fd = open(MOUNT_POINT "/ep1", O_RDWR | O_NONBLOCK);
-    dev->ep_out_fd = open(MOUNT_POINT "/ep2", O_RDWR);
+    dev->ep_out_fd = open(MOUNT_POINT "/ep2", O_RDWR | O_NONBLOCK);
     if (dev->ep_in_fd < 0 || dev->ep_out_fd < 0) {
         perror(MOUNT_POINT "/ep1 or ep2");
         return init_failed(dev);
     }
 
-    if (sys_io_setup(1, &dev->in_ctx) < 0) {
-        perror("io_setup (FunctionFS IN endpoint)");
-        dev->in_ctx = 0;
+    if (sys_io_setup(2, &dev->aio_ctx) < 0) {
+        perror("io_setup (FunctionFS endpoints)");
+        dev->aio_ctx = 0;
         return init_failed(dev);
     }
-    dev->in_eventfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if (dev->in_eventfd < 0) {
-        perror("eventfd (FunctionFS IN endpoint)");
+    dev->aio_eventfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (dev->aio_eventfd < 0) {
+        perror("eventfd (FunctionFS endpoints)");
         return init_failed(dev);
     }
 
@@ -806,8 +848,8 @@ bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *
     DBG("functionfs_init: ep0=%d ep1=%d ep2=%d", dev->ep0_fd, dev->ep_in_fd, dev->ep_out_fd);
 
     // sigaction, not signal(): glibc's signal() defaults to SA_RESTART,
-    // which would swallow the SIGUSR1 used to break the ep0 and out threads
-    // out of their blocking read().
+    // which would swallow the SIGUSR1 used to break the ep0 thread out of
+    // its blocking read().
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = dummy_signal_handler;
@@ -817,11 +859,6 @@ bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *
         dev->ep0_thread_spawned = true;
     } else {
         perror("Failed to spawn functionfs ep0_loop thread");
-    }
-    if (pthread_create(&dev->out_thread, NULL, out_loop, dev) == 0) {
-        dev->out_thread_spawned = true;
-    } else {
-        perror("Failed to spawn functionfs out_loop thread");
     }
 
     return true;
@@ -850,10 +887,6 @@ void functionfs_close(struct FunctionFSDevice *dev) {
     if (dev->ep0_thread_spawned) {
         interrupt_and_join(dev->ep0_thread);
         dev->ep0_thread_spawned = false;
-    }
-    if (dev->out_thread_spawned) {
-        interrupt_and_join(dev->out_thread);
-        dev->out_thread_spawned = false;
     }
     release_endpoints(dev);
     teardown_gadget_dir();

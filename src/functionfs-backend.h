@@ -46,14 +46,26 @@ struct FunctionFSDevice {
     pthread_t ep0_thread;
     bool ep0_thread_spawned;
 
-    pthread_t out_thread;
-    bool out_thread_spawned;
+    // Both data endpoints go through kernel AIO from the daemon's main
+    // thread, with one context and one completion eventfd. Main thread only,
+    // except enable_gen (ep0 thread bumps it, atomically).
+    aio_context_t aio_ctx;
+    int aio_eventfd;
+    // Incremented on every FUNCTIONFS_ENABLE: a failed OUT read waits for
+    // the next one instead of being retried at once.
+    unsigned int enable_gen;
 
-    // IN endpoint (ep1), written with kernel AIO from the daemon's main
-    // thread: at most one packet in flight (in_buf), the rest staged below
-    // until functionfs_handle_in_completion() reaps it. Main thread only.
-    aio_context_t in_ctx;
-    int in_eventfd;
+    // OUT endpoint (ep2): one read always queued while the host has the
+    // function enabled; host packets land in out_buf.
+    struct iocb out_iocb;
+    bool out_flight;
+    bool out_parked;           // last read failed: wait for enable_gen to move
+    unsigned int out_gen;      // enable_gen the last read was submitted under
+    int out_last_errno;
+    uint8_t out_buf[FFS_PACKET_MAX];
+
+    // IN endpoint (ep1): at most one packet in flight (in_buf), the rest
+    // staged below until its completion is reaped.
     struct iocb in_iocb;
     bool in_flight;
     int in_last_errno;
@@ -92,8 +104,7 @@ struct ds4t_output;
 // emulated device received (`found`: DS4T_OUT_* bits for which fields of req
 // are set) into the current state and, if that changed, sends it to the
 // physical controller. Returns the DS4T_OUT_* bits that changed. Called from
-// whichever thread reads the emulated device's output (uhid: main loop;
-// FunctionFS: out_loop) -- only one backend is active at a time.
+// the daemon's main loop only (uhid output events, FunctionFS OUT reads).
 unsigned int apply_virtual_output(unsigned int found, const struct ds4t_output *req);
 
 // Sets the IMU calibration (36 bytes, the payload of DS4 feature report 0x02)
@@ -108,13 +119,17 @@ void functionfs_set_calibration(const uint8_t cal[36]);
 bool functionfs_init(struct FunctionFSDevice *dev, int target_type, const char *product_name);
 void functionfs_close(struct FunctionFSDevice *dev);
 // Sends (or, while a packet is in flight, stages) the newest input report.
-// This and functionfs_send_event_packet()/functionfs_handle_in_completion()
-// must all be called from the same thread (the daemon's main loop).
+// This and functionfs_send_event_packet()/functionfs_handle_aio() must all
+// be called from the same thread (the daemon's main loop).
 bool functionfs_send_input_report(struct FunctionFSDevice *dev, const uint8_t *data, size_t size);
-// The eventfd that becomes readable when an IN transfer completes; poll it
-// and call functionfs_handle_in_completion() on POLLIN. -1 when not open.
-int functionfs_in_fd(const struct FunctionFSDevice *dev);
-void functionfs_handle_in_completion(struct FunctionFSDevice *dev);
+// The eventfd that becomes readable when an endpoint transfer completes or
+// the host enables the function; poll it and call functionfs_handle_aio() on
+// POLLIN. -1 when not open.
+int functionfs_aio_fd(const struct FunctionFSDevice *dev);
+// Reaps completed transfers: submits the next staged IN packet, applies any
+// host OUT report through apply_virtual_output() and queues the next read.
+// Returns the DS4T_OUT_* bits that changed.
+unsigned int functionfs_handle_aio(struct FunctionFSDevice *dev);
 // Whether the host has enabled the function (FUNCTIONFS_ENABLE seen, no
 // DISABLE since), and whether the gadget is up at all; safe from any thread.
 bool functionfs_is_configured(const struct FunctionFSDevice *dev);

@@ -66,15 +66,15 @@
     "semantic_hash": "d9fc64b3835c61aa621af4dda39e3be5"
   },
   "src/functionfs-backend.c": {
-    "mtime": 1796004082.8234906,
-    "seen": 1796004098.1417384,
-    "ast_hash": "35e497a452f1802686c9a46e682686e4",
+    "mtime": 1796020289.4156117,
+    "seen": 1796020314.0552793,
+    "ast_hash": "2de21f353f28846a4ae5691029267546",
     "semantic_hash": ""
   },
   "src/functionfs-backend.h": {
-    "mtime": 1796004082.8238065,
-    "seen": 1796004098.141742,
-    "ast_hash": "1fcc004b359a0a1e01d94f0bb1ae4c22",
+    "mtime": 1796019953.333795,
+    "seen": 1796020314.0552866,
+    "ast_hash": "00343d099e3f9086824037f8ec5e08da",
     "semantic_hash": ""
   },
   "src/hid-bpf-transport.cpp": {
@@ -144,9 +144,9 @@
     "semantic_hash": ""
   },
   "src/main.cpp": {
-    "mtime": 1796018304.6335847,
-    "seen": 1796018387.2981608,
-    "ast_hash": "a21af58c2ebb32425558654fb8a846d1",
+    "mtime": 1796020012.265801,
+    "seen": 1796020314.05534,
+    "ast_hash": "81e1b6876de3b2aa67d0a6915f176510",
     "semantic_hash": ""
   },
   "src/paths.h": {
@@ -953,12 +953,6 @@
     "ast_hash": "7493e323560f2fc4158a74e310ccd4ab",
     "semantic_hash": ""
   },
-  "tests/component/test_functionfs_in.cpp": {
-    "mtime": 1796004082.8238065,
-    "seen": 1796004098.1418371,
-    "ast_hash": "f3c603fd0412c7541ed00708e58cdee2",
-    "semantic_hash": ""
-  },
   "tests/unit/test_shared_builders.cpp": {
     "mtime": 1796003956.7940593,
     "seen": 1796004098.1420345,
@@ -981,6 +975,12 @@
     "mtime": 1796018101.5687342,
     "seen": 1796018109.436652,
     "ast_hash": "267439de532c60b75cce42e83bbc9a6b",
+    "semantic_hash": ""
+  },
+  "tests/component/test_functionfs_aio.cpp": {
+    "mtime": 1796020059.0571818,
+    "seen": 1796020314.0553982,
+    "ast_hash": "f6b03c8b9e4ed622893e9eb4bcfb77ef",
     "semantic_hash": ""
   }
 }

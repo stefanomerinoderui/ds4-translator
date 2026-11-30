@@ -494,14 +494,15 @@ $(USB_TEST_BIN)-tsan: $(USB_TEST_SRC) $(wildcard src/*.h tests/stubs/*.h)
 	@mkdir -p $(TEST_BUILD_DIR)
 	$(CXX) $(TEST_CXXFLAGS) -fsanitize=thread -o $@ $(USB_TEST_SRC) $(GTEST_LDFLAGS) -lpthread
 
-# The FunctionFS IN path (kernel AIO plus staging) against a pipe standing in
-# for the endpoint; the backend is C, so it is compiled on its own.
-FFS_TEST_BIN = $(TEST_BUILD_DIR)/functionfs-in-tests
+# The FunctionFS data endpoints (kernel AIO, IN staging, the queued OUT read)
+# against pipes standing in for them; the backend is C, so it is compiled on
+# its own.
+FFS_TEST_BIN = $(TEST_BUILD_DIR)/functionfs-aio-tests
 FFS_TEST_OBJ = $(TEST_BUILD_DIR)/functionfs-backend.o
 $(FFS_TEST_OBJ): src/functionfs-backend.c $(wildcard src/*.h) kernel/ds4t-translate.h
 	@mkdir -p $(TEST_BUILD_DIR)
 	$(CC) -O1 -g $(PRODUCT_WARNINGS) -c -o $@ $<
-$(FFS_TEST_BIN): tests/component/test_functionfs_in.cpp $(FFS_TEST_OBJ) $(KTRANSLATE_OBJ)
+$(FFS_TEST_BIN): tests/component/test_functionfs_aio.cpp $(FFS_TEST_OBJ) $(KTRANSLATE_OBJ)
 	@mkdir -p $(TEST_BUILD_DIR)
 	$(CXX) $(TEST_CXXFLAGS) -o $@ $^ $(GTEST_LDFLAGS) -lpthread
 

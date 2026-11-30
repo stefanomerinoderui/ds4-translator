@@ -2160,7 +2160,7 @@ static BackendType backend_for_type(ControllerType type) {
         default: return backend_for_ds4;
     }
 }
-FunctionFSDevice virtual_functionfs = { .ep0_fd = -1, .ep_in_fd = -1, .ep_out_fd = -1, .device_open = false, .configured = false, .target_type = 0, .out_thread_spawned = false, .in_ctx = 0, .in_eventfd = -1, .in_flight = false, .pending_report_len = 0, .report_pending = false };
+FunctionFSDevice virtual_functionfs = { .ep0_fd = -1, .ep_in_fd = -1, .ep_out_fd = -1, .device_open = false, .configured = false, .target_type = 0, .aio_ctx = 0, .aio_eventfd = -1, .out_flight = false, .in_flight = false, .pending_report_len = 0, .report_pending = false };
 
 extern "C" {
 int phy_fd = -1;
@@ -2179,7 +2179,7 @@ uint8_t cur_r = 0, cur_g = 0, cur_b = 255;
 // point -- chmod/setfacl only, never unbound), so it permanently holds
 // whatever slot it grabbed when it first connected; the virtual device
 // created afterward always gets the *next* slot, whose default color the
-// UHID_OUTPUT/functionfs out_loop handlers below faithfully relay to the
+// UHID_OUTPUT/FunctionFS OUT handlers below faithfully relay to the
 // real hardware exactly like any other LED command -- turning the real
 // controller's LED the wrong color (e.g. red/player-2) for no reason a
 // user did anything. Set true right after create_virtual_device()
@@ -3088,6 +3088,20 @@ int main(int argc, char* argv[]) {
         g_has_test_subscribers = !test_subscribers.empty();
     };
 
+    // What apply_virtual_output() changed, for `ds4-ctl test`'s event list.
+    auto test_log_output = [&](unsigned int changed) {
+        if (changed & DS4T_OUT_LED) {
+            char buf[64];
+            (void)snprintf(buf, sizeof(buf), "LED r=%u g=%u b=%u", cur_r, cur_g, cur_b);
+            test_log_event(buf);
+        }
+        if (changed & DS4T_OUT_RUMBLE) {
+            char buf[64];
+            (void)snprintf(buf, sizeof(buf), "RUMBLE left=%u right=%u", cur_motor_left, cur_motor_right);
+            test_log_event(buf);
+        }
+    };
+
     auto test_broadcast_state = [&]() {
         if (test_subscribers.empty()) return;
         // Formatted by the shared protocol client, the same code the readers
@@ -3519,7 +3533,7 @@ int main(int argc, char* argv[]) {
         int uhid_poll_idx = -1;
         int server_poll_idx = -1;
         int uevent_poll_idx = -1;
-        int ffs_in_poll_idx = -1;
+        int ffs_aio_poll_idx = -1;
         if (g_hid_uevent_fd >= 0) {
             struct pollfd p;
             p.fd = g_hid_uevent_fd;
@@ -3543,14 +3557,16 @@ int main(int argc, char* argv[]) {
             phy_poll_idx = static_cast<int>(pfds.size() - 1);
         }
         if (backend_type == BACKEND_FUNCTIONFS) {
-            // EP0/OUT are handled by backend threads; only IN completions
-            // come back here, so the next staged report goes out at once.
-            if (functionfs_in_fd(&virtual_functionfs) >= 0) {
+            // EP0 is handled by a backend thread; the data endpoints'
+            // completions (and the host enabling the function) come back
+            // here, so the next staged report goes out at once and host
+            // OUT reports are applied on this thread.
+            if (functionfs_aio_fd(&virtual_functionfs) >= 0) {
                 struct pollfd p;
-                p.fd = functionfs_in_fd(&virtual_functionfs);
+                p.fd = functionfs_aio_fd(&virtual_functionfs);
                 p.events = POLLIN;
                 pfds.push_back(p);
-                ffs_in_poll_idx = static_cast<int>(pfds.size() - 1);
+                ffs_aio_poll_idx = static_cast<int>(pfds.size() - 1);
             }
         } else {
             if (uhid_fd >= 0) {
@@ -3592,8 +3608,8 @@ int main(int argc, char* argv[]) {
 
         // Reaped before any new input below, so a report emitted this pass
         // finds the IN endpoint idle and is submitted directly.
-        if (ffs_in_poll_idx >= 0 && (poll_entry(pfds, ffs_in_poll_idx).revents & POLLIN)) {
-            functionfs_handle_in_completion(&virtual_functionfs);
+        if (ffs_aio_poll_idx >= 0 && (poll_entry(pfds, ffs_aio_poll_idx).revents & POLLIN)) {
+            test_log_output(functionfs_handle_aio(&virtual_functionfs));
         }
 
         // A physical DS4/DualSense just appeared at the HID-bus level
@@ -4520,18 +4536,7 @@ int main(int argc, char* argv[]) {
                         const unsigned int found =
                             ds4t_parse_output(target_type == TYPE_DUALSENSE, kernel_ev.u.output.data,
                                               kernel_ev.u.output.size, &req);
-                        const unsigned int changed = apply_virtual_output(found, &req);
-                        if (changed & DS4T_OUT_LED) {
-                            char buf[64];
-                            (void)snprintf(buf, sizeof(buf), "LED r=%u g=%u b=%u", cur_r, cur_g, cur_b);
-                            test_log_event(buf);
-                        }
-                        if (changed & DS4T_OUT_RUMBLE) {
-                            char buf[64];
-                            (void)snprintf(buf, sizeof(buf), "RUMBLE left=%u right=%u", cur_motor_left,
-                                           cur_motor_right);
-                            test_log_event(buf);
-                        }
+                        test_log_output(apply_virtual_output(found, &req));
                         break;
                     }
                     default:
