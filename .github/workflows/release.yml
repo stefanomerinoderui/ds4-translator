@@ -18,8 +18,12 @@ jobs:
   tests:
     uses: ./.github/workflows/tests.yml
 
+  # Nor one whose kernel module fails the VM suites on a debug kernel.
+  kernel-vm:
+    uses: ./.github/workflows/kernel-vm.yml
+
   build-and-release:
-    needs: tests
+    needs: [tests, kernel-vm]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -631,7 +631,7 @@ static void kernel_link_virtual() {
 // serves as feature report 0x02, when the driver method could read it from the
 // module. The other methods do not fetch it, and the emulated pad then serves
 // its fixed built-in values.
-uint8_t g_phy_calibration[DS4_CALIBRATION_SIZE];
+uint8_t g_phy_calibration[DS4T_CALIBRATION_SIZE];
 bool g_phy_calibration_valid = false;
 
 static void set_physical_calibration(const uint8_t* cal) {
@@ -645,9 +645,9 @@ static void set_physical_calibration(const uint8_t* cal) {
 // Called once a pad is open through the driver method.
 static void load_physical_calibration(int pad_fd) {
     std::vector<uint8_t> report;
-    uint8_t cal[DS4_CALIBRATION_SIZE];
+    uint8_t cal[DS4T_CALIBRATION_SIZE];
     if (driver_transport_get_calibration(pad_fd, report) &&
-        ds4_calibration_to_usb_layout(report.data(), report.size(), cal)) {
+        ds4t_calibration_to_usb_layout(report.data(), report.size(), cal) == 0) {
         set_physical_calibration(cal);
         std::cout << "driver: read the physical pad's IMU calibration (served by an emulated DS4)." << std::endl;
     } else {
@@ -1080,8 +1080,8 @@ static int hidraw_get_feature(int fd, uint8_t id, uint8_t* buf, size_t len) {
 // Over Bluetooth the calibration comes as report 0x05 (with CRC), over USB as
 // 0x02; either way the emulated device serves the USB layout.
 static void store_physical_imu_cal(const uint8_t* report, size_t len) {
-    uint8_t cal[DS4_CALIBRATION_SIZE];
-    if (ds4_calibration_to_usb_layout(report, len, cal)) {
+    uint8_t cal[DS4T_CALIBRATION_SIZE];
+    if (ds4t_calibration_to_usb_layout(report, len, cal) == 0) {
         set_physical_calibration(cal);
         std::cout << "Physical controller motion calibration captured." << std::endl;
     } else {
@@ -1712,20 +1712,13 @@ void log_physical_write_error(const char* what) {
 // send_physical_output_report().
 void write_physical_output_report(int fd, bool is_bluetooth, uint8_t motor_left, uint8_t motor_right, uint8_t r, uint8_t g, uint8_t b,
                                    uint8_t flash_on, uint8_t flash_off) {
-    Ds4Output output;
-    output.motor_left = motor_left;
-    output.motor_right = motor_right;
-    output.r = r;
-    output.g = g;
-    output.b = b;
-    output.flash_on = flash_on;
-    output.flash_off = flash_off;
-
-    uint8_t buf[DS4_BT_OUTPUT_SIZE];
-    const size_t size = build_ds4_output_report(is_bluetooth, output, buf);
-    if (write(fd, buf, size) < 0) {
-        log_physical_write_error(is_bluetooth ? "Failed to write Bluetooth output report to physical controller"
-                                              : "Failed to write USB output report to physical controller");
+    const ds4t_output state = { motor_left, motor_right, r, g, b, flash_on, flash_off };
+    uint8_t buf[DS4T_PAD_OUTPUT_MAX];
+    const size_t len = ds4t_build_pad_output(is_bluetooth, &state, buf);
+    if (write(fd, buf, len) < 0) {
+        log_physical_write_error(is_bluetooth
+                                     ? "Failed to write Bluetooth output report to physical controller"
+                                     : "Failed to write USB output report to physical controller");
     }
 }
 
@@ -2167,7 +2160,7 @@ static BackendType backend_for_type(ControllerType type) {
         default: return backend_for_ds4;
     }
 }
-FunctionFSDevice virtual_functionfs = { .ep0_fd = -1, .ep_in_fd = -1, .ep_out_fd = -1, .device_open = false, .configured = false, .target_type = 0, .out_thread_spawned = false, .in_thread_spawned = false, .pending_report_len = 0, .report_pending = false };
+FunctionFSDevice virtual_functionfs = { .ep0_fd = -1, .ep_in_fd = -1, .ep_out_fd = -1, .device_open = false, .configured = false, .target_type = 0, .aio_ctx = 0, .aio_eventfd = -1, .out_flight = false, .in_flight = false, .pending_report_len = 0, .report_pending = false };
 
 extern "C" {
 int phy_fd = -1;
@@ -2186,7 +2179,7 @@ uint8_t cur_r = 0, cur_g = 0, cur_b = 255;
 // point -- chmod/setfacl only, never unbound), so it permanently holds
 // whatever slot it grabbed when it first connected; the virtual device
 // created afterward always gets the *next* slot, whose default color the
-// UHID_OUTPUT/functionfs out_loop handlers below faithfully relay to the
+// UHID_OUTPUT/FunctionFS OUT handlers below faithfully relay to the
 // real hardware exactly like any other LED command -- turning the real
 // controller's LED the wrong color (e.g. red/player-2) for no reason a
 // user did anything. Set true right after create_virtual_device()
@@ -2195,6 +2188,24 @@ uint8_t cur_r = 0, cur_g = 0, cur_b = 255;
 // LED command from a game/Steam Input always arrives after, once it
 // actually starts driving the pad, so this doesn't swallow genuine input.
 bool g_suppress_next_led_update = true;
+}
+
+unsigned int apply_virtual_output(unsigned int found, const struct ds4t_output* req) {
+    ds4t_output state = { cur_motor_left, cur_motor_right, cur_r, cur_g, cur_b, cur_flash_on, cur_flash_off };
+    const unsigned int changed = ds4t_merge_output(found, req, &g_suppress_next_led_update, &state);
+    if (!changed) return 0;
+    cur_motor_left = state.motor_left;
+    cur_motor_right = state.motor_right;
+    cur_r = state.red;
+    cur_g = state.green;
+    cur_b = state.blue;
+    cur_flash_on = state.flash_on;
+    cur_flash_off = state.flash_off;
+    if (phy_fd >= 0) {
+        send_physical_output_report(phy_fd, is_bluetooth, cur_motor_left, cur_motor_right, cur_r, cur_g, cur_b,
+                                    cur_flash_on, cur_flash_off);
+    }
+    return changed;
 }
 uint8_t sequence_number = 0;
 
@@ -2502,6 +2513,14 @@ void destroy_virtual_device() {
     }
 }
 
+// Discards what queued up on a non-blocking fd while it was not polled:
+// state snapshots that old are only noise to whoever reads next.
+static void drain_stale_reports(int fd) {
+    uint8_t buf[128];
+    while (read(fd, buf, sizeof(buf)) > 0) {
+    }
+}
+
 // Guide (PS) is a separate "virtual key" packet on GIP, sent only when it
 // changes. It goes through the event queue because a press and release in
 // quick succession must both arrive, which the newest-wins input mailbox
@@ -2515,35 +2534,21 @@ static void send_gip_guide_event(bool pressed) {
     }
 }
 
-// Build and send a UHID_INPUT2 report for `type` from a DS4-format "common"
-// struct. Shared by the physical-passthrough path and the standalone
-// synthetic-input path (`ds4-ctl virtual`), which differ only in how
-// `common` gets populated (real hardware report vs. synthesized from
+// Build and send the input report `type` presents, from one DS4 report with
+// its bus framing removed. Shared by the physical-passthrough path and the
+// standalone synthetic-input path (`ds4-ctl virtual`), which differ only in
+// how `in` gets populated (real hardware report vs. synthesized from
 // keyboard-driven button state).
 //
-// `has_real_battery`: true only when `common` came from an actual physical
+// `has_real_battery`: true only when `in` came from an actual physical
 // controller's own report (its status byte already holds genuine charge/
-// cable-state data — see decode_ds4_battery() above). The standalone
-// virtual controller has no real battery to report, so it keeps reporting
-// a fixed "fully charged, wired" state instead of a meaningless zero.
-static void emit_input_report(ControllerType type, const struct dualshock4_input_report_common& common,
-                        uint8_t num_touch, const struct dualshock4_touch_report touch_reps[4],
-                        bool has_real_battery) {
+// cable-state data). The standalone virtual controller has no real battery
+// to report, so it keeps reporting a fixed "fully charged, wired" state
+// instead of a meaningless zero.
+static void emit_input_report(ControllerType type, const struct ds4t_input& in, bool has_real_battery) {
     if (g_has_test_subscribers) {
-        last_virtual_common = common;
-        // Only the newest report of the batch: the older ones are the same
-        // fingers a few milliseconds earlier.
-        memset(&last_virtual_touch, 0, sizeof(last_virtual_touch));
-        if (num_touch > 0) {
-            int newest = num_touch - 1;
-            if (newest > 3) newest = 3;
-            last_virtual_touch = touch_reps[newest];
-        } else {
-            // No contact data at all: mark both slots as not touched, which is
-            // the 0x80 bit rather than the zero memset above.
-            last_virtual_touch.points[0].contact = 0x80;
-            last_virtual_touch.points[1].contact = 0x80;
-        }
+        last_virtual_common = input_common(in);
+        last_virtual_touch = latest_touch(in);
         last_virtual_valid = true;
     }
 
@@ -2552,8 +2557,8 @@ static void emit_input_report(ControllerType type, const struct dualshock4_input
         // own making (the synthetic pad, the neutral report) has to be
         // handed to it, as a DS4 report it turns into whatever it presents.
         if (!has_real_battery) {
-            uint8_t report[DS_VIRTUAL_REPORT_SIZE];
-            build_ds4_usb_report(common, num_touch, touch_reps, false, report);
+            uint8_t report[DS4T_VIRT_REPORT_SIZE];
+            ds4t_build_ds4(&in, false, report);
             driver_transport_inject(g_driver_control_fd, report, sizeof(report));
         }
         return;
@@ -2561,11 +2566,12 @@ static void emit_input_report(ControllerType type, const struct dualshock4_input
 
     if (type == TYPE_XBOX360) {
         uint8_t report[XBOX360_REPORT_SIZE];
-        build_xbox360_report(common, report);
+        build_xbox360_report(input_common(in), report);
         functionfs_send_input_report(&virtual_functionfs, report, sizeof(report));
         return;
     }
     if (controller_type_is_gip(type)) {
+        const struct dualshock4_input_report_common common = input_common(in);
         const bool guide = (common.buttons[2] & 0x01) != 0;
         if (guide != g_gip_guide_down) send_gip_guide_event(guide);
         uint8_t report[FFS_PACKET_MAX];
@@ -2574,28 +2580,33 @@ static void emit_input_report(ControllerType type, const struct dualshock4_input
         return;
     }
 
+    // Built in place: into the uhid event's own payload for uhid, a plain
+    // buffer for FunctionFS, so neither path copies the report again.
+    const auto build = [&](uint8_t out[DS4T_VIRT_REPORT_SIZE]) {
+        if (type == TYPE_DS4) {
+            ds4t_build_ds4(&in, has_real_battery, out);
+        } else { // DualSense
+            ds4t_build_dualsense(&in, sequence_number++, has_real_battery, out);
+        }
+    };
+    if (backend_type == BACKEND_FUNCTIONFS) {
+        uint8_t report[DS4T_VIRT_REPORT_SIZE];
+        build(report);
+        functionfs_send_input_report(&virtual_functionfs, report, sizeof(report));
+        return;
+    }
     struct uhid_event out_ev;
     out_ev.type = UHID_INPUT2;
-    out_ev.u.input2.size = DS_VIRTUAL_REPORT_SIZE;
-    if (type == TYPE_DS4) {
-        build_ds4_usb_report(common, num_touch, touch_reps, has_real_battery, out_ev.u.input2.data);
-    } else { // DualSense
-        build_dualsense_report(common, num_touch, touch_reps, sequence_number++, has_real_battery,
-                               out_ev.u.input2.data);
-    }
-
-    if (backend_type == BACKEND_FUNCTIONFS) {
-        functionfs_send_input_report(&virtual_functionfs, out_ev.u.input2.data, out_ev.u.input2.size);
-    } else {
-        uhid_write(uhid_fd, out_ev);
-    }
+    out_ev.u.input2.size = DS4T_VIRT_REPORT_SIZE;
+    build(out_ev.u.input2.data);
+    uhid_write(uhid_fd, out_ev);
 }
 
 // Translate keyboard-driven synthetic button/axis state (`ds4-ctl virtual`)
-// into the same DS4-format "common" struct the physical-passthrough path
-// uses, so it can go through the identical emit_input_report() translation
-// for either target type.
-static struct dualshock4_input_report_common build_synthetic_common(const SyntheticState& s) {
+// into the same parsed DS4 report the physical-passthrough path produces, so
+// it can go through the identical emit_input_report() translation for either
+// target type. No finger on the touchpad.
+static struct ds4t_input build_synthetic_input(const SyntheticState& s) {
     struct dualshock4_input_report_common common;
     memset(&common, 0, sizeof(common));
     common.x = s.lx;  common.y = s.ly;
@@ -2626,7 +2637,11 @@ static struct dualshock4_input_report_common build_synthetic_common(const Synthe
     common.buttons[0] = b0;
     common.buttons[1] = b1;
     common.buttons[2] = b2;
-    return common;
+
+    struct ds4t_input in;
+    memset(&in, 0, sizeof(in));
+    memcpy(in.common, &common, sizeof(in.common));
+    return in;
 }
 
 // Sends one all-neutral report (no buttons held, sticks/triggers centered)
@@ -2637,10 +2652,7 @@ static struct dualshock4_input_report_common build_synthetic_common(const Synthe
 // appearing stuck "held" until the device is recreated and starts sending
 // fresh reports again.
 static void emit_neutral_report(ControllerType type) {
-    struct dualshock4_input_report_common neutral = build_synthetic_common(SyntheticState());
-    struct dualshock4_touch_report empty_touch[4];
-    memset(empty_touch, 0, sizeof(empty_touch));
-    emit_input_report(type, neutral, 0, empty_touch, false);
+    emit_input_report(type, build_synthetic_input(SyntheticState()), false);
 }
 
 // Why the vendor feature reports can't be used right now, or "" if they can.
@@ -2851,7 +2863,7 @@ int main(int argc, char* argv[]) {
     // this function's UHID_OPEN/UHID_CLOSE handling below keeps in sync).
     auto vdev_configured = [&]() -> bool {
         if (g_kernel_vdev) return true;
-        if (backend_type == BACKEND_FUNCTIONFS) return virtual_functionfs.configured;
+        if (backend_type == BACKEND_FUNCTIONFS) return functionfs_is_configured(&virtual_functionfs);
         return device_open;
     };
 
@@ -2860,7 +2872,7 @@ int main(int argc, char* argv[]) {
     // equivalent fd to check here -- its I/O runs on dedicated threads).
     auto vdev_ready_for_io = [&]() -> bool {
         if (g_kernel_vdev) return true;
-        if (backend_type == BACKEND_FUNCTIONFS) return virtual_functionfs.configured;
+        if (backend_type == BACKEND_FUNCTIONFS) return functionfs_is_configured(&virtual_functionfs);
         return device_open && uhid_fd >= 0;
     };
 
@@ -3076,6 +3088,20 @@ int main(int argc, char* argv[]) {
         g_has_test_subscribers = !test_subscribers.empty();
     };
 
+    // What apply_virtual_output() changed, for `ds4-ctl test`'s event list.
+    auto test_log_output = [&](unsigned int changed) {
+        if (changed & DS4T_OUT_LED) {
+            char buf[64];
+            (void)snprintf(buf, sizeof(buf), "LED r=%u g=%u b=%u", cur_r, cur_g, cur_b);
+            test_log_event(buf);
+        }
+        if (changed & DS4T_OUT_RUMBLE) {
+            char buf[64];
+            (void)snprintf(buf, sizeof(buf), "RUMBLE left=%u right=%u", cur_motor_left, cur_motor_right);
+            test_log_event(buf);
+        }
+    };
+
     auto test_broadcast_state = [&]() {
         if (test_subscribers.empty()) return;
         // Formatted by the shared protocol client, the same code the readers
@@ -3112,7 +3138,7 @@ int main(int argc, char* argv[]) {
         std::string virtual_line;
         if (controller_type_emulates(target_type)) {
             bool vdev_exists = g_kernel_vdev ||
-                ((backend_type == BACKEND_FUNCTIONFS) ? virtual_functionfs.device_open : (uhid_fd >= 0));
+                ((backend_type == BACKEND_FUNCTIONFS) ? functionfs_is_open(&virtual_functionfs) : (uhid_fd >= 0));
             if (vdev_exists && last_virtual_valid) {
                 virtual_line = state_line("VIRTUAL", last_virtual_common, last_virtual_touch);
             } else {
@@ -3192,6 +3218,7 @@ int main(int argc, char* argv[]) {
     refresh_mac_squat_vdev();
 
     std::vector<struct pollfd> pfds; // reused across iterations; cleared and repopulated each pass below
+    bool phy_poll_paused = false;
     while (running) {
         reconcile_driver_attachment(g_hide_method == HIDE_METHOD_DRIVER &&
                                     controller_type_hides_physical(target_type) &&
@@ -3506,6 +3533,7 @@ int main(int argc, char* argv[]) {
         int uhid_poll_idx = -1;
         int server_poll_idx = -1;
         int uevent_poll_idx = -1;
+        int ffs_aio_poll_idx = -1;
         if (g_hid_uevent_fd >= 0) {
             struct pollfd p;
             p.fd = g_hid_uevent_fd;
@@ -3515,14 +3543,31 @@ int main(int argc, char* argv[]) {
         }
 
         if (phy_fd >= 0) {
+            // With the kernel module translating, the daemon's copy of each
+            // physical report is only read by `ds4-ctl test` (and the one-off
+            // first-report log). Without either, leave POLLIN out so the pad's
+            // report rate stops waking this loop; POLLHUP/POLLERR still arrive.
+            const bool pause = g_kernel_vdev && !g_has_test_subscribers && logged_first_report;
+            if (phy_poll_paused && !pause) drain_stale_reports(phy_fd);
+            phy_poll_paused = pause;
             struct pollfd p;
             p.fd = phy_fd;
-            p.events = POLLIN;
+            p.events = pause ? 0 : POLLIN;
             pfds.push_back(p);
             phy_poll_idx = static_cast<int>(pfds.size() - 1);
         }
         if (backend_type == BACKEND_FUNCTIONFS) {
-            // EP0/OUT events handled by dedicated backend threads — no fd polling needed
+            // EP0 is handled by a backend thread; the data endpoints'
+            // completions (and the host enabling the function) come back
+            // here, so the next staged report goes out at once and host
+            // OUT reports are applied on this thread.
+            if (functionfs_aio_fd(&virtual_functionfs) >= 0) {
+                struct pollfd p;
+                p.fd = functionfs_aio_fd(&virtual_functionfs);
+                p.events = POLLIN;
+                pfds.push_back(p);
+                ffs_aio_poll_idx = static_cast<int>(pfds.size() - 1);
+            }
         } else {
             if (uhid_fd >= 0) {
                 struct pollfd p;
@@ -3561,6 +3606,12 @@ int main(int argc, char* argv[]) {
             break;
         }
 
+        // Reaped before any new input below, so a report emitted this pass
+        // finds the IN endpoint idle and is submitted directly.
+        if (ffs_aio_poll_idx >= 0 && (poll_entry(pfds, ffs_aio_poll_idx).revents & POLLIN)) {
+            test_log_output(functionfs_handle_aio(&virtual_functionfs));
+        }
+
         // A physical DS4/DualSense just appeared at the HID-bus level
         // (before hid-playstation created any hidraw node for it, or
         // ever will -- see hid-unbind-detect.h). Stash it for the
@@ -3578,10 +3629,7 @@ int main(int argc, char* argv[]) {
             auto now = std::chrono::steady_clock::now();
             if (now - last_synth_heartbeat >= SYNTH_HEARTBEAT_INTERVAL) {
                 last_synth_heartbeat = now;
-                struct dualshock4_input_report_common common = build_synthetic_common(synth_state);
-                struct dualshock4_touch_report empty_touch[4];
-                memset(empty_touch, 0, sizeof(empty_touch));
-                emit_input_report(target_type, common, 0, empty_touch, false);
+                emit_input_report(target_type, build_synthetic_input(synth_state), false);
             }
         }
 
@@ -3753,10 +3801,7 @@ int main(int argc, char* argv[]) {
                                 synth_state.l2_analog = (uint8_t)l2_val;
                                 synth_state.r2_analog = (uint8_t)r2_val;
 
-                                struct dualshock4_input_report_common common = build_synthetic_common(synth_state);
-                                struct dualshock4_touch_report empty_touch[4];
-                                memset(empty_touch, 0, sizeof(empty_touch));
-                                emit_input_report(target_type, common, 0, empty_touch, false);
+                                emit_input_report(target_type, build_synthetic_input(synth_state), false);
                                 last_synth_heartbeat = std::chrono::steady_clock::now();
                                 response = "OK";
                             }
@@ -4351,45 +4396,18 @@ int main(int argc, char* argv[]) {
                 // open) so last_phy_common stays current for `ds4-ctl test`
                 // even in "none"/"hidden" mode, where nothing else reads
                 // physical reports at all.
-                struct dualshock4_input_report_common common;
-                bool got_report = false;
+                // USB 0x01 or Bluetooth 0x11 (CRC checked, as hid-playstation
+                // does: a corrupted-but-right-length packet must not reach
+                // the game as real stick/button state), framing removed; or
+                // the short Bluetooth report a pad sends before it is
+                // switched to extended mode.
+                struct ds4t_input in;
+                bool got_report = ds4t_parse_input(in_buf, static_cast<size_t>(bytes_read), &in) == 0;
                 // The basic report has no battery byte, so the emulated pad
                 // shows its fixed "full, wired" state instead of 0%.
                 bool has_real_battery = true;
-                uint8_t num_touch = 0;
-                struct dualshock4_touch_report touch_reps[4];
-                memset(&common, 0, sizeof(common));
-                memset(touch_reps, 0, sizeof(touch_reps));
-
-                if (in_buf[0] == 0x01 && bytes_read >= 64) {
-                    struct dualshock4_input_report_usb* usb_in = (struct dualshock4_input_report_usb*)in_buf;
-                    common = usb_in->common;
-                    num_touch = usb_in->num_touch_reports;
-                    for (int i = 0; i < 3 && i < num_touch; ++i) {
-                        touch_reps[i] = usb_in->touch_reports[i];
-                    }
+                if (!got_report && parse_bt_basic_input_report(in_buf, static_cast<size_t>(bytes_read), in)) {
                     got_report = true;
-                } else if (in_buf[0] == 0x11 && bytes_read >= 78) {
-                    // Bluetooth input reports carry a CRC32 (seed 0xA1) over the first 74
-                    // bytes. hid-playstation validates this in the kernel and drops the
-                    // report on mismatch ("DualShock4 input CRC's check failed" in dmesg);
-                    // we must do the same, otherwise a corrupted-but-right-length packet
-                    // (RF interference, momentary disconnect) gets its garbage bytes
-                    // decoded as real stick/button state and forwarded to the game.
-                    uint32_t received_crc = (uint32_t)in_buf[74] | ((uint32_t)in_buf[75] << 8) |
-                                             ((uint32_t)in_buf[76] << 16) | ((uint32_t)in_buf[77] << 24);
-                    uint32_t computed_crc = calculate_crc32(0xA1, in_buf, 74);
-                    if (received_crc == computed_crc) {
-                        struct dualshock4_input_report_bt* bt_in = (struct dualshock4_input_report_bt*)in_buf;
-                        common = bt_in->common;
-                        num_touch = bt_in->num_touch_reports;
-                        for (int i = 0; i < 4 && i < num_touch; ++i) {
-                            touch_reps[i] = bt_in->touch_reports[i];
-                        }
-                        got_report = true;
-                    }
-                } else if (in_buf[0] == 0x01) {
-                    got_report = parse_bt_basic_input_report(in_buf, (size_t)bytes_read, common);
                     has_real_battery = false;
                 }
 
@@ -4416,24 +4434,17 @@ int main(int argc, char* argv[]) {
                         have_last_report_time = false;
                     }
                     if (g_has_test_subscribers) {
-                        last_phy_common = common;
-                        memset(&last_phy_touch, 0, sizeof(last_phy_touch));
-                        if (num_touch > 0) {
-                            int newest = num_touch - 1;
-                            if (newest > 3) newest = 3;
-                            last_phy_touch = touch_reps[newest];
-                        } else {
-                            last_phy_touch.points[0].contact = 0x80;
-                            last_phy_touch.points[1].contact = 0x80;
-                        }
+                        last_phy_common = input_common(in);
+                        last_phy_touch = latest_touch(in);
                         last_phy_valid = true;
                     }
                     if (vdev_ready_for_io()) {
-                        emit_input_report(target_type, common, num_touch, touch_reps, has_real_battery);
+                        emit_input_report(target_type, in, has_real_battery);
                         if (g_has_test_subscribers) {
-                            // Translation cost only: the write to the emulated
-                            // device has returned, what the game does with it
-                            // afterwards is beyond anything measurable here.
+                            // Translation cost only: the report has been handed to
+                            // the kernel (on FunctionFS, submitted to the UDC). Its
+                            // transfer to the host is not included; measure that
+                            // with tests/hardware/e2e-latency.py.
                             auto spent = std::chrono::duration_cast<std::chrono::microseconds>(
                                              std::chrono::steady_clock::now() - report_time).count();
                             uint32_t spent_us = spent > 0 ? static_cast<uint32_t>(spent) : 0;
@@ -4496,101 +4507,16 @@ int main(int argc, char* argv[]) {
                         uint8_t rtype = kernel_ev.u.get_report.rtype;
                         
                         if (rtype == UHID_FEATURE_REPORT) {
-                            if (target_type == TYPE_DS4) {
-                                if (rnum == 0x02 || rnum == 0x25) {
-                                    reply_ev.u.get_report_reply.size = 37;
-                                    reply_ev.u.get_report_reply.data[0] = rnum;
-                                    // Full DS4 IMU calibration data structure (Gyro biases, Accel biases and scale factors)
-                                    static const uint8_t ds4_cal[36] = {
-                                        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                        0x00, 0x04, 0x00, 0xfc, 0x00, 0x04,
-                                        0x00, 0xfc, 0x00, 0x04, 0x00, 0xfc,
-                                        0x00, 0x04, 0x00, 0x04, 0x00, 0x20,
-                                        0x00, 0xe0, 0x00, 0x20, 0x00, 0xe0,
-                                        0x00, 0x20, 0x00, 0xe0, 0x00, 0x00
-                                    };
-                                    memcpy(&reply_ev.u.get_report_reply.data[1],
-                                           g_phy_calibration_valid ? g_phy_calibration : ds4_cal, 36);
-                                } else if (rnum == 0x10 || rnum == 0x12) {
-                                    reply_ev.u.get_report_reply.size = 16;
-                                    reply_ev.u.get_report_reply.data[0] = rnum;
-                                    // Controller MAC (byte-reversed, see
-                                    // g_virtual_mac_le) followed by the host
-                                    // Bluetooth identity info.
-                                    uint8_t mac_info[15] = {
-                                        0, 0, 0, 0, 0, 0,
-                                        0x08, 0x25, 0x00, 0x1e, 0x00, 0xee, 0x74, 0xd0, 0xbc
-                                    };
-                                    memcpy(mac_info, g_virtual_mac_le, 6);
-                                    memcpy(&reply_ev.u.get_report_reply.data[1], mac_info, 15);
-                                } else if (rnum == 0x31 || rnum == 0xa3) {
-                                    reply_ev.u.get_report_reply.size = 49;
-                                    reply_ev.u.get_report_reply.data[0] = rnum;
-                                    if (g_have_phy_firmware) {
-                                        memcpy(reply_ev.u.get_report_reply.data, g_phy_firmware, sizeof(g_phy_firmware));
-                                        reply_ev.u.get_report_reply.data[0] = rnum;
-                                    } else {
-                                    // DS4 HW/FW version & extended capabilities.
-                                    // Layout reverse-engineered from real hardware
-                                    // (see senseshock's structs.h): report_id(1) +
-                                    // build_date[16] + build_time[16] +
-                                    // hw_version_major(2) + hw_version_minor(2) +
-                                    // fw_version_major(4) + fw_version_minor(2) +
-                                    // fw_series(2) + code_size(4). Some titles
-                                    // (e.g. Detroit: Become Human) sanity-check
-                                    // hw_version_major/fw_version_major and reject
-                                    // an all-zero value as not a real controller.
-                                    memcpy(&reply_ev.u.get_report_reply.data[1], "Mar 25 2016", 11);
-                                    memcpy(&reply_ev.u.get_report_reply.data[17], "12:00:00", 8);
-                                    reply_ev.u.get_report_reply.data[33] = 0x00; // hw_version_major low
-                                    reply_ev.u.get_report_reply.data[34] = 0x01; // hw_version_major high (0x0100)
-                                    reply_ev.u.get_report_reply.data[35] = 0x38; // hw_version_minor (captured)
-                                    reply_ev.u.get_report_reply.data[36] = 0x54;
-                                    reply_ev.u.get_report_reply.data[37] = 0x01; // fw_version_major (0x00000001)
-                                    reply_ev.u.get_report_reply.data[38] = 0x00;
-                                    reply_ev.u.get_report_reply.data[39] = 0x00;
-                                    reply_ev.u.get_report_reply.data[40] = 0x00;
-                                    reply_ev.u.get_report_reply.data[41] = 0x33; // fw_version_minor (captured)
-                                    reply_ev.u.get_report_reply.data[42] = 0x20;
-                                    }
-                                }
-                            } else { // DualSense
-                                if (rnum == 0x05) {
-                                    reply_ev.u.get_report_reply.size = 41;
-                                    uint8_t cal_data[41] = {
-                                        0x05,
-                                        0xff, 0xfc, 0xff, 0xfe, 0xff, 0x83, 0x22, 0x78,
-                                        0xdd, 0x92, 0x22, 0x5f, 0xdd, 0x95, 0x22, 0x6d,
-                                        0xdd, 0x1c, 0x02, 0x1c, 0x02, 0xf2, 0x1f, 0xed,
-                                        0xdf, 0xe3, 0x20, 0xda, 0xe0, 0xee, 0x1f, 0xdf,
-                                        0xdf, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-                                    };
-                                    memcpy(reply_ev.u.get_report_reply.data, cal_data, 41);
-                                } else if (rnum == 0x20) {
-                                    reply_ev.u.get_report_reply.size = 64;
-                                    uint8_t fw_data[64] = {
-                                        0x20,
-                                        0x4a, 0x75, 0x6e, 0x20, 0x31, 0x39, 0x20, 0x32, 0x30, 0x32, 0x33,
-                                        0x31, 0x34, 0x3a, 0x34, 0x37, 0x3a, 0x33, 0x34,
-                                        0x03, 0x00, 0x44, 0x00, 0x08, 0x02, 0x00, 0x01,
-                                        0x36, 0x00, 0x00, 0x01, 0xc1, 0xc8, 0x00, 0x00,
-                                        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                        0x00, 0x00, 0x54, 0x01, 0x00, 0x00, 0x14, 0x00,
-                                        0x00, 0x00, 0x0b, 0x00, 0x01, 0x00, 0x06, 0x00,
-                                        0x00, 0x00, 0x00, 0x00
-                                    };
-                                    memcpy(reply_ev.u.get_report_reply.data, fw_data, 64);
-                                } else if (rnum == 0x09) {
-                                    reply_ev.u.get_report_reply.size = 20;
-                                    uint8_t pairing_data[20] = {
-                                        0x09,
-                                        0, 0, 0, 0, 0, 0,
-                                        0x08, 0x25, 0x00, 0x1e, 0x00, 0xee, 0x74, 0xd0, 0xbc,
-                                        0x00, 0x00, 0x00, 0x00
-                                    };
-                                    memcpy(&pairing_data[1], g_virtual_mac_le, 6);
-                                    memcpy(reply_ev.u.get_report_reply.data, pairing_data, 20);
-                                }
+                            uint8_t* reply = reply_ev.u.get_report_reply.data;
+                            if (target_type == TYPE_DS4 && (rnum == 0x31 || rnum == 0xa3) && g_have_phy_firmware) {
+                                // The physical pad's own version report.
+                                memcpy(reply, g_phy_firmware, sizeof(g_phy_firmware));
+                                reply[0] = rnum;
+                                reply_ev.u.get_report_reply.size = sizeof(g_phy_firmware);
+                            } else {
+                                reply_ev.u.get_report_reply.size = static_cast<uint16_t>(ds4t_build_feature(
+                                    target_type != TYPE_DS4, rnum, g_virtual_mac_le,
+                                    g_phy_calibration_valid ? g_phy_calibration : nullptr, reply));
                             }
                         }
                         uhid_write(uhid_fd, reply_ev);
@@ -4606,115 +4532,11 @@ int main(int argc, char* argv[]) {
                         break;
                     }
                     case UHID_OUTPUT: {
-                        uint16_t size = kernel_ev.u.output.size;
-                        const uint8_t* data = kernel_ev.u.output.data;
-                        
-                        uint8_t motor_left = cur_motor_left;
-                        uint8_t motor_right = cur_motor_right;
-                        uint8_t r = cur_r, g = cur_g, b = cur_b;
-                        uint8_t flash_on = cur_flash_on, flash_off = cur_flash_off;
-                        bool update = false;
-                        
-                        if (target_type == TYPE_DS4) {
-                            if (data[0] == 0x05 && size >= 9) {
-                                uint8_t flags = data[1];
-                                if (flags & 0x01) {
-                                    motor_right = data[4];
-                                    motor_left = data[5];
-                                    update = true;
-                                }
-                                if (flags & 0x02) {
-                                    if (g_suppress_next_led_update) {
-                                        g_suppress_next_led_update = false;
-                                    } else {
-                                        r = data[6];
-                                        g = data[7];
-                                        b = data[8];
-                                        update = true;
-                                    }
-                                }
-                                if ((flags & 0x04) && size >= 11) {
-                                    flash_on = data[9];
-                                    flash_off = data[10];
-                                    update = true;
-                                }
-                            } else if (data[0] == 0x11 && size >= 11) { // BT format output report
-                                uint8_t flags = data[3];
-                                if (flags & 0x01) {
-                                    motor_right = data[6];
-                                    motor_left = data[7];
-                                    update = true;
-                                }
-                                if (flags & 0x02) {
-                                    if (g_suppress_next_led_update) {
-                                        g_suppress_next_led_update = false;
-                                    } else {
-                                        r = data[8];
-                                        g = data[9];
-                                        b = data[10];
-                                        update = true;
-                                    }
-                                }
-                                if ((flags & 0x04) && size >= 13) {
-                                    flash_on = data[11];
-                                    flash_off = data[12];
-                                    update = true;
-                                }
-                            }
-                        } else { // DualSense
-                            if (data[0] == 0x02 && size >= 48) {
-                                uint8_t vf0 = data[1];
-                                uint8_t vf1 = data[2];
-                                if (vf0 & 0x01) {
-                                    motor_right = data[3];
-                                    motor_left = data[4];
-                                    // If haptics/sound-select (vf0 & 0x02) is active,
-                                    // don't run both motors at the same time to prevent
-                                    // the big motor from drowning out the light motor.
-                                    if ((vf0 & 0x02) && motor_right > 0 && motor_left > 0) {
-                                        motor_left = 0;
-                                    }
-                                    update = true;
-                                }
-                                if (vf1 & 0x04) {
-                                    if (g_suppress_next_led_update) {
-                                        g_suppress_next_led_update = false;
-                                    } else {
-                                        r = data[45];
-                                        g = data[46];
-                                        b = data[47];
-                                        update = true;
-                                    }
-                                }
-                            }
-                        }
-
-                        if (update) {
-                            if (motor_left != cur_motor_left || motor_right != cur_motor_right || r != cur_r || g != cur_g || b != cur_b ||
-                                flash_on != cur_flash_on || flash_off != cur_flash_off) {
-                                if (r != cur_r || g != cur_g || b != cur_b) {
-                                    char buf[64];
-                                    (void)snprintf(buf, sizeof(buf), "LED r=%u g=%u b=%u", r, g, b);
-                                    test_log_event(buf);
-                                }
-                                if (motor_left != cur_motor_left || motor_right != cur_motor_right) {
-                                    char buf[64];
-                                    (void)snprintf(buf, sizeof(buf), "RUMBLE left=%u right=%u", motor_left, motor_right);
-                                    test_log_event(buf);
-                                }
-                                cur_motor_left = motor_left;
-                                cur_motor_right = motor_right;
-                                cur_r = r;
-                                cur_g = g;
-                                cur_b = b;
-                                cur_flash_on = flash_on;
-                                cur_flash_off = flash_off;
-                                if (phy_fd >= 0) {
-                                    send_physical_output_report(phy_fd, is_bluetooth, cur_motor_left, cur_motor_right, cur_r, cur_g, cur_b,
-                                                                cur_flash_on, cur_flash_off);
-                                }
-                            }
-                        }
+                        ds4t_output req = {};
+                        const unsigned int found =
+                            ds4t_parse_output(target_type == TYPE_DUALSENSE, kernel_ev.u.output.data,
+                                              kernel_ev.u.output.size, &req);
+                        test_log_output(apply_virtual_output(found, &req));
                         break;
                     }
                     default:

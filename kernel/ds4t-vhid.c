@@ -150,7 +150,7 @@ static void ds4t_vhid_front_stop(struct ds4t_virtual *v)
 	kfree(vh);
 }
 
-/* Atomic, v->lock held. */
+/* Atomic, v->input_lock held. */
 static void ds4t_vhid_front_input(struct ds4t_virtual *v, u8 *report,
 				  size_t len)
 {

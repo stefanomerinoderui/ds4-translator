@@ -173,8 +173,9 @@ static int ds4t_raw_event(struct hid_device *hdev, struct hid_report *report,
 {
 	struct ds4t_pad *pad = hid_get_drvdata(hdev);
 
-	ds4t_pad_report(pad, data, size);
+	/* The virtual pad first: the chardev copy and wakeup can wait. */
 	ds4t_virtual_input(pad, data, size);
+	ds4t_pad_report(pad, data, size);
 	/* Nonzero tells the HID core the report is fully handled. */
 	return 1;
 }

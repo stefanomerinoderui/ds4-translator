@@ -244,6 +244,13 @@ restarts the service and runs `tests/hardware/verify.sh`; `usb-replug` and
 `bluetooth-cycle` tell you when to plug, unplug or power the pad. Root steps go
 through polkit with a single prompt. See [`tools/hwtest/README.md`](tools/hwtest/README.md).
 
+`ds4-ctl test` shows the daemon's own translation delay, which stops once the
+report is handed to the kernel. For the delay a game actually sees, from the
+physical pad's USB report to the emulated pad's, run
+`sudo tests/hardware/e2e-latency.py` (after `sudo modprobe usbmon`) with the pad
+on USB and a `functionfs` or `kernel-usb` backend. It reads usbmon's kernel
+timestamps, so it compares daemon versions fairly.
+
 ## Known Issues
 
 - **Emulated DS4 not detected in some Wine/Proton games — fixed by the `functionfs` backend**: `uhid` simply doesn't work for this: some titles (confirmed: Satisfactory) never detect a DS4 emulated through it, no matter the configuration, even in physical-passthrough mode — this was previously worked around by emulating a **DualSense** instead (`ds4-ctl set-type dualsense`), which never showed the issue. `functionfs` fixes it, most likely because it's the first backend to give the game a real USB enumeration handshake to detect. `ds4-ctl set-backend ds4 functionfs` (the default) is confirmed working end-to-end, including in titles that never detected the `uhid` DS4.

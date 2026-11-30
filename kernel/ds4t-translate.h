@@ -19,6 +19,10 @@
 #include "ds4t-userspace.h"
 #endif
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define DS4T_COMMON_SIZE	32	/* x..reserved3, identical on USB and BT */
 #define DS4T_TOUCH_SIZE		9	/* timestamp + two 4-byte contacts */
 #define DS4T_MAX_TOUCH		4
@@ -69,11 +73,13 @@ u8 ds4t_encode_dualsense_battery(int percent, enum ds4t_battery_state state);
 /* What ds4t_parse_output() found in a report (bit mask). */
 #define DS4T_OUT_RUMBLE		0x1
 #define DS4T_OUT_LED		0x2
+#define DS4T_OUT_FLASH		0x4	/* DualShock 4 light bar flash */
 
 /* Rumble and light bar, as a game asks the emulated pad for them. */
 struct ds4t_output {
 	u8 motor_left, motor_right;
 	u8 red, green, blue;
+	u8 flash_on, flash_off;	/* bright/dark durations; 0/0 is steady */
 };
 
 /*
@@ -88,11 +94,46 @@ unsigned int ds4t_parse_output(bool dualsense, const u8 *data, size_t len,
 			       struct ds4t_output *out);
 
 /*
+ * Folds what a parser found (DS4T_OUT_* bits, req) into state. With
+ * *skip_led set the light bar in it is dropped instead, once (*skip_led is
+ * cleared): hid-playstation's own player-slot colour right after probe.
+ * Returns the DS4T_OUT_* bits for what actually changed in state.
+ */
+unsigned int ds4t_merge_output(unsigned int found,
+			       const struct ds4t_output *req, bool *skip_led,
+			       struct ds4t_output *state);
+
+#define DS4T_FEATURE_MAX	64
+#define DS4T_PAD_OUTPUT_MAX	78	/* the Bluetooth 0x11 one */
+
+/*
+ * A feature report the emulated pad answers itself: DS4 0x02/0x25
+ * (calibration: ds4_calib, USB layout, or a neutral default when NULL),
+ * 0x10/0x12 (pairing: mac_le and the host), 0x31/0xa3 (versions); DualSense
+ * 0x05 (calibration), 0x20 (firmware), 0x09 (pairing). Returns the size
+ * written to out, or 0 for a report it does not build.
+ */
+size_t ds4t_build_feature(bool dualsense, u8 reportnum, const u8 mac_le[6],
+			  const u8 *ds4_calib, u8 out[DS4T_FEATURE_MAX]);
+
+/*
+ * The output report that sets a physical DualShock 4's rumble, light bar
+ * and light bar flash: 0x05, 32 bytes on USB; 0x11 with its CRC, 78 bytes
+ * on Bluetooth. Returns the size.
+ */
+size_t ds4t_build_pad_output(bool bluetooth, const struct ds4t_output *state,
+			     u8 out[DS4T_PAD_OUTPUT_MAX]);
+
+/*
  * The calibration payload (USB layout) out of a pad's feature report: 0x02,
  * 37 bytes, or 0x05, 41 bytes with a CRC. Returns 0, or -1 for a wrong ID,
  * size or CRC (out untouched).
  */
 int ds4t_calibration_to_usb_layout(const u8 *report, size_t len,
 				   u8 out[DS4T_CALIBRATION_SIZE]);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* DS4T_TRANSLATE_H */

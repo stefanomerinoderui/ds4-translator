@@ -1,0 +1,6 @@
+# Reviewed gitleaks findings that are not secrets (fingerprints: commit:file:rule:line).
+
+# QSettings key names ("ui/trayEnabled", "ui/closeToTray"): flagged by
+# generic-api-key only because the constants are named k...Key.
+625527062e40448580bafc382a47aea99a1ae437:ui/src/appcontroller.cpp:generic-api-key:16
+e49967cdcaaf3a7adee3907133463568f0c08e59:ui/src/appcontroller.cpp:generic-api-key:15

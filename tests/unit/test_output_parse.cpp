@@ -5,9 +5,7 @@
 
 #include <vector>
 
-extern "C" {
 #include "ds4t-translate.h"
-}
 
 namespace {
 
@@ -64,6 +62,27 @@ TEST(OutputParse, Ds4UsbAndBluetoothLayoutsGiveTheSameState) {
     }
 }
 
+TEST(OutputParse, Ds4FlashInEitherLayout) {
+    for (bool bt : {false, true}) {
+        auto r = ds4_report(bt, 0x04);
+        const size_t c = bt ? 3 : 1;
+        r[c + 8] = 40;
+        r[c + 9] = 50;
+        unsigned int found = 0;
+        const ds4t_output out = parse(false, r, found);
+        EXPECT_EQ(found, unsigned(DS4T_OUT_FLASH)) << "bt=" << bt;
+        EXPECT_EQ(out.flash_on, 40);
+        EXPECT_EQ(out.flash_off, 50);
+        EXPECT_EQ(out.red, 3); // LED untouched
+    }
+    // USB layout cut short before the flash bytes: the rest still counts.
+    auto r = ds4_report(false, 0x06);
+    r.resize(10);
+    unsigned int found = 0;
+    parse(false, r, found);
+    EXPECT_EQ(found, unsigned(DS4T_OUT_LED));
+}
+
 TEST(OutputParse, Ds4FlagsSelectWhatIsRead) {
     unsigned int found = 0;
     ds4t_output out = parse(false, ds4_report(false, 0x01), found);
@@ -112,4 +131,58 @@ TEST(OutputParse, OtherReportsAndShortOnesAreIgnored) {
     EXPECT_EQ(found, 0u);
     parse(true, {}, found);
     EXPECT_EQ(found, 0u);
+}
+
+// ds4t_merge_output: what the kernel module, the uhid path and the FunctionFS
+// gadget all do with a parsed request before it reaches the physical pad.
+TEST(OutputMerge, ReportsOnlyWhatChanged) {
+    ds4t_output state{ 0, 0, 0, 0, 255 };
+    bool skip_led = false;
+    const ds4t_output req{ 10, 20, 1, 2, 3 };
+    EXPECT_EQ(ds4t_merge_output(DS4T_OUT_RUMBLE | DS4T_OUT_LED, &req, &skip_led, &state),
+              unsigned(DS4T_OUT_RUMBLE | DS4T_OUT_LED));
+    EXPECT_EQ(state.motor_left, 10);
+    EXPECT_EQ(state.blue, 3);
+    // The same request again changes nothing.
+    EXPECT_EQ(ds4t_merge_output(DS4T_OUT_RUMBLE | DS4T_OUT_LED, &req, &skip_led, &state), 0u);
+}
+
+TEST(OutputMerge, FieldsNotFoundAreLeftAlone) {
+    ds4t_output state{ 5, 6, 7, 8, 9 };
+    bool skip_led = false;
+    const ds4t_output req{ 10, 20, 1, 2, 3 };
+    EXPECT_EQ(ds4t_merge_output(DS4T_OUT_RUMBLE, &req, &skip_led, &state), unsigned(DS4T_OUT_RUMBLE));
+    EXPECT_EQ(state.red, 7);
+    EXPECT_EQ(state.blue, 9);
+}
+
+TEST(OutputMerge, SkipsOneLightBarUpdateOnly) {
+    ds4t_output state{ 0, 0, 0, 0, 255 };
+    bool skip_led = true;
+    const ds4t_output req{ 10, 20, 1, 2, 3 };
+    // The rumble still goes through; the probe-time colour does not.
+    EXPECT_EQ(ds4t_merge_output(DS4T_OUT_RUMBLE | DS4T_OUT_LED, &req, &skip_led, &state),
+              unsigned(DS4T_OUT_RUMBLE));
+    EXPECT_FALSE(skip_led);
+    EXPECT_EQ(state.blue, 255);
+    EXPECT_EQ(ds4t_merge_output(DS4T_OUT_LED, &req, &skip_led, &state), unsigned(DS4T_OUT_LED));
+    EXPECT_EQ(state.blue, 3);
+}
+
+TEST(OutputMerge, FlashIsNotSkippedWithTheProbeColour) {
+    ds4t_output state{};
+    bool skip_led = true;
+    const ds4t_output req{ 0, 0, 1, 2, 3, 40, 50 };
+    EXPECT_EQ(ds4t_merge_output(DS4T_OUT_LED | DS4T_OUT_FLASH, &req, &skip_led, &state), unsigned(DS4T_OUT_FLASH));
+    EXPECT_EQ(state.flash_on, 40);
+    EXPECT_EQ(state.flash_off, 50);
+    EXPECT_EQ(state.blue, 0);
+}
+
+TEST(OutputMerge, RumbleAloneDoesNotUseUpTheSkip) {
+    ds4t_output state{};
+    bool skip_led = true;
+    const ds4t_output req{ 10, 20, 1, 2, 3 };
+    ds4t_merge_output(DS4T_OUT_RUMBLE, &req, &skip_led, &state);
+    EXPECT_TRUE(skip_led);
 }

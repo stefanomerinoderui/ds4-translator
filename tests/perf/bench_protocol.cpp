@@ -50,7 +50,7 @@ TEST(Perf, Crc32OfBluetoothReport) {
     volatile uint32_t sink = 0;
     const double ns = ns_per_op(200000, [&](int i) {
         buf[0] = static_cast<uint8_t>(i);
-        sink = sink + calculate_crc32(0xA2, buf, sizeof(buf));
+        sink = sink + ds4t_crc32(0xA2, buf, sizeof(buf));
     });
     report("crc32 74-byte report", ns, 20000);
     EXPECT_LT(ns, 20000);

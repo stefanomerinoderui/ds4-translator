@@ -32,7 +32,7 @@ make -C "$ROOT/kernel" KDIR="$KDIR" >/dev/null
 make -C "$ROOT" build/ds4-translator build/ds4-ctl >/dev/null
 gcc -Wall -Wextra -Werror -O2 -o "$BUILD/fake-pad" "$HERE/fake-pad.c"
 gcc -Wall -Wextra -Werror -O2 -o "$BUILD/pad-client" "$HERE/pad-client.c"
-gcc -Wall -Wextra -Werror -O2 -o "$BUILD/virtual-check" "$HERE/virtual-check.c"
+gcc -Wall -Wextra -Werror -O2 -pthread -o "$BUILD/virtual-check" "$HERE/virtual-check.c"
 # Optional: SDL's view of the emulated pad (what most games are built on).
 rm -f "$BUILD/sdl-rumble"
 if pkg-config --exists sdl2 2>/dev/null; then
@@ -42,7 +42,10 @@ fi
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -I"$ROOT/src" -o "$BUILD/transport-check" \
     "$HERE/transport-check.cpp" "$ROOT/src/driver-transport.cpp"
 
-APPEND="slub_debug=FZPU kfence.sample_interval=1 modprobe.blacklist=hid_ds4_translator,ds4t_gadget"
+# log_buf_len: the suites read dmesg back (splat checks, counted driver
+# binds), and a debug kernel logs enough to wrap the default buffer and drop
+# lines they look for.
+APPEND="slub_debug=FZPU kfence.sample_interval=1 log_buf_len=64M modprobe.blacklist=hid_ds4_translator,ds4t_gadget"
 SUITES="$HERE/run-suites.sh $ROOT/kernel/hid-ds4-translator.ko $BUILD $ROOT/build/ds4-translator $ROOT/build/ds4-ctl"
 
 # On the host's kernel every suite runs in one VM boot (run-suites.sh); the

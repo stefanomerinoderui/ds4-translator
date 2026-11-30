@@ -73,99 +73,6 @@ bool parse_emulated_type(const std::string& val, ControllerType& out) {
     return true;
 }
 
-bool ds4_calibration_to_usb_layout(const uint8_t* report, size_t len,
-                                   uint8_t out[DS4_CALIBRATION_SIZE]) {
-    constexpr uint8_t kUsbReportId = 0x02;
-    constexpr size_t kUsbReportSize = 1 + DS4_CALIBRATION_SIZE;
-    constexpr uint8_t kBtReportId = 0x05;
-    constexpr size_t kBtReportSize = kUsbReportSize + 4; // plus CRC32
-    constexpr uint8_t kBtFeatureCrcSeed = 0xA3;
-    constexpr size_t kGyroWordsOffset = 6; // after the three gyro biases
-    constexpr size_t kWord = 2;
-
-    if (report == nullptr) return false;
-    if (len == kUsbReportSize && report[0] == kUsbReportId) {
-        memcpy(out, report + 1, DS4_CALIBRATION_SIZE);
-        return true;
-    }
-    if (len != kBtReportSize || report[0] != kBtReportId) return false;
-
-    const uint32_t want = (uint32_t)report[len - 4] | ((uint32_t)report[len - 3] << 8) |
-                          ((uint32_t)report[len - 2] << 16) | ((uint32_t)report[len - 1] << 24);
-    if (calculate_crc32(kBtFeatureCrcSeed, report, len - 4) != want) return false;
-
-    memcpy(out, report + 1, DS4_CALIBRATION_SIZE);
-    // Word i of the Bluetooth gyro block lands where USB keeps it.
-    static const size_t kBtWordForUsbWord[6] = {0, 2, 4, 1, 3, 5};
-    for (size_t usb_word = 0; usb_word < 6; ++usb_word) {
-        memcpy(out + kGyroWordsOffset + usb_word * kWord,
-               report + 1 + kGyroWordsOffset + kBtWordForUsbWord[usb_word] * kWord, kWord);
-    }
-    return true;
-}
-
-// CRC32 calculation matching Linux kernel (IEEE 802.3 Ethernet polynomial 0xEDB88320)
-uint32_t calculate_crc32(uint8_t seed, const uint8_t* data, size_t len) {
-    static uint32_t table[256];
-    static bool table_initialized = false;
-    if (!table_initialized) {
-        for (uint32_t i = 0; i < 256; i++) {
-            uint32_t c = i;
-            for (int j = 0; j < 8; j++) {
-                if (c & 1) {
-                    c = 0xEDB88320L ^ (c >> 1);
-                } else {
-                    c = c >> 1;
-                }
-            }
-            table[i] = c;
-        }
-        table_initialized = true;
-    }
-
-    uint32_t crc = 0xFFFFFFFF;
-    crc = table[(crc ^ seed) & 0xFF] ^ (crc >> 8);
-    for (size_t i = 0; i < len; i++) {
-        crc = table[(crc ^ data[i]) & 0xFF] ^ (crc >> 8);
-    }
-    return ~crc;
-}
-
-// Battery passthrough: the physical DS4's own status byte (common.status[0])
-// already carries genuine charge/cable-state data from hardware, in the
-// DS4 wire format (bit4 = cable connected, bits0-3 = level, with an
-// out-of-range value of 11 used as a "fully charged" sentinel while wired).
-// When emulating a DS4 target this can be forwarded byte-for-byte, but
-// DualSense uses a different layout (bits0-3 = level, bits4-6 = charging
-// state: 0=discharging, 1=charging, 2=full), so cross-emulating requires
-// decoding to a state both formats can express and re-encoding.
-
-void decode_ds4_battery(uint8_t ds4_status0, int& percent, BatteryState& state) {
-    uint8_t level = ds4_status0 & 0x0F;
-    bool usb = (ds4_status0 & 0x10) != 0;
-    if (usb) {
-        if (level > 10) { percent = 100; state = BATTERY_FULL; }
-        else { percent = level * 10; state = BATTERY_CHARGING; }
-    } else {
-        percent = (level > 8) ? 100 : (level + 1) * 10;
-        state = BATTERY_DISCHARGING;
-    }
-    if (percent > 100) percent = 100;
-}
-
-uint8_t encode_dualsense_battery(int percent, BatteryState state) {
-    uint8_t status_bits;
-    switch (state) {
-        case BATTERY_FULL:       status_bits = 0x2; break;
-        case BATTERY_CHARGING:   status_bits = 0x1; break;
-        default:                 status_bits = 0x0; break;
-    }
-    int level = (percent - 5) / 10;
-    if (level < 0) level = 0;
-    if (level > 10) level = 10;
-    return (uint8_t)((status_bits << 4) | (level & 0x0F));
-}
-
 // Shared by the 360 and GIP builders below: both are fed the DS4-format
 // "common" struct, so physical passthrough and the standalone synthetic input
 // use the same translation. The d-pad bits (up 0x01, down 0x02, left 0x04,
@@ -186,55 +93,14 @@ uint8_t xbox_dpad_bits(uint8_t hat) {
     return (hat < 8) ? hat_to_dpad[hat] : 0;
 }
 
-bool parse_bt_basic_input_report(const uint8_t* data, size_t len,
-                                 dualshock4_input_report_common& out) {
+bool parse_bt_basic_input_report(const uint8_t* data, size_t len, ds4t_input& out) {
     if (len != BT_BASIC_REPORT_SIZE || data[0] != 0x01) {
         return false;
     }
     memset(&out, 0, sizeof(out));
     // x, y, rx, ry, buttons[3], z, rz: bytes 1-9, as in the common block.
-    memcpy(&out, data + 1, BT_BASIC_REPORT_SIZE - 1);
+    memcpy(out.common, data + 1, BT_BASIC_REPORT_SIZE - 1);
     return true;
-}
-
-size_t select_usb_touch_reports(uint8_t num_touch, const dualshock4_touch_report in[4],
-                                dualshock4_touch_report out[3]) {
-    const size_t available = num_touch > 4 ? 4 : num_touch;
-    const size_t count = available > 3 ? 3 : available;
-    const size_t first = available - count;
-    for (size_t i = 0; i < count; ++i) {
-        out[i] = in[first + i];
-    }
-    return count;
-}
-
-size_t build_ds4_output_report(bool bluetooth, const Ds4Output& o, uint8_t out[DS4_BT_OUTPUT_SIZE]) {
-    memset(out, 0, DS4_BT_OUTPUT_SIZE);
-    if (bluetooth) {
-        out[0] = 0x11; // report ID
-        out[1] = 0xC0; // hw_control: HID | CRC32
-        out[3] = 0x07; // valid_flag0: motor | led | led_blink
-        out[6] = o.motor_right;
-        out[7] = o.motor_left;
-        out[8] = o.r;
-        out[9] = o.g;
-        out[10] = o.b;
-        out[11] = o.flash_on;
-        out[12] = o.flash_off;
-        const uint32_t crc = calculate_crc32(0xA2, out, 74);
-        for (int i = 0; i < 4; ++i) out[74 + i] = static_cast<uint8_t>(crc >> (8 * i));
-        return DS4_BT_OUTPUT_SIZE;
-    }
-    out[0] = 0x05; // report ID
-    out[1] = 0x07; // valid_flag0: motor | led | led_blink
-    out[4] = o.motor_right;
-    out[5] = o.motor_left;
-    out[6] = o.r;
-    out[7] = o.g;
-    out[8] = o.b;
-    out[9] = o.flash_on;
-    out[10] = o.flash_off;
-    return DS4_USB_OUTPUT_SIZE;
 }
 
 std::string ds4_pairing_info_mac(const uint8_t* data, size_t len) {
@@ -371,78 +237,20 @@ size_t build_gip_input_report(const dualshock4_input_report_common& common, bool
     return size;
 }
 
-void build_ds4_usb_report(const dualshock4_input_report_common& common, uint8_t num_touch,
-                          const dualshock4_touch_report touch_reps[4], bool has_real_battery,
-                          uint8_t out[DS_VIRTUAL_REPORT_SIZE]) {
-    memset(out, 0, DS_VIRTUAL_REPORT_SIZE);
-    auto* report = reinterpret_cast<dualshock4_input_report_usb*>(out);
-    report->report_id = 0x01;
-    report->common = common;
-    if (!has_real_battery) {
-        // No hardware behind this device: report a plausible fixed state
-        // (USB-wired, fully charged) instead of whatever zeroed or synthetic
-        // value common.status happens to hold. status[0] bit 4 is the cable,
-        // bits 3:0 the level (0-10, 0x0B = full).
-        report->common.status[0] = 0x1B;
-        report->common.status[1] = 0x00;
-    }
-    // A Bluetooth report can carry a fourth packet the USB layout has no room
-    // for; keep the three newest rather than dropping the latest.
-    report->num_touch_reports = (uint8_t)select_usb_touch_reports(num_touch, touch_reps, report->touch_reports);
-    // Real hardware fills every slot; leaving unused ones zeroed (contact 0,
-    // x 0, y 0) reads as a touch at (0,0) to any consumer that does not gate
-    // on num_touch_reports, so mark both points "not touching" (bit 7).
-    for (int i = report->num_touch_reports; i < 3; ++i) {
-        report->touch_reports[i].points[0].contact = 0x80;
-        report->touch_reports[i].points[1].contact = 0x80;
-    }
+dualshock4_input_report_common input_common(const ds4t_input& in) {
+    dualshock4_input_report_common common;
+    memcpy(&common, in.common, sizeof(common));
+    return common;
 }
 
-void build_dualsense_report(const dualshock4_input_report_common& common, uint8_t num_touch,
-                            const dualshock4_touch_report touch_reps[4], uint8_t seq,
-                            bool has_real_battery, uint8_t out[DS_VIRTUAL_REPORT_SIZE]) {
-    memset(out, 0, DS_VIRTUAL_REPORT_SIZE);
-    out[0] = 0x01;
-    auto* report = reinterpret_cast<dualsense_input_report*>(&out[1]);
-
-    report->x = common.x;
-    report->y = common.y;
-    report->rx = common.rx;
-    report->ry = common.ry;
-    report->z = common.z;
-    report->rz = common.rz;
-    report->buttons[0] = common.buttons[0];
-    report->buttons[1] = common.buttons[1];
-    report->buttons[2] = common.buttons[2] & 0x03;
-    report->buttons[3] = 0;
-    report->seq_number = seq;
-    memcpy(report->gyro, common.gyro, sizeof(report->gyro));
-    memcpy(report->accel, common.accel, sizeof(report->accel));
-    report->sensor_timestamp = (uint32_t)common.sensor_timestamp;
-
-    if (num_touch > 0) {
-        // The newest report of the batch: the older ones are the same
-        // fingers a few milliseconds earlier.
-        const int latest = (num_touch > 4 ? 4 : num_touch) - 1;
-        for (int i = 0; i < 2; ++i) {
-            const dualshock4_touch_point& from = touch_reps[latest].points[i];
-            report->points[i].contact = from.contact;
-            report->points[i].x_lo = from.x_lo;
-            report->points[i].x_hi = from.x_hi;
-            report->points[i].y_lo = from.y_lo;
-            report->points[i].y_hi = from.y_hi;
-        }
-    } else {
-        report->points[0].contact = 0x80;
-        report->points[1].contact = 0x80;
+dualshock4_touch_report latest_touch(const ds4t_input& in) {
+    dualshock4_touch_report touch;
+    if (in.num_touch > 0) {
+        memcpy(&touch, in.touch[in.num_touch - 1], sizeof(touch));
+        return touch;
     }
-
-    if (has_real_battery) {
-        int percent;
-        BatteryState state;
-        decode_ds4_battery(common.status[0], percent, state);
-        report->status[0] = encode_dualsense_battery(percent, state);
-    } else {
-        report->status[0] = 0x2B; // fully charged
-    }
+    memset(&touch, 0, sizeof(touch));
+    touch.points[0].contact = 0x80;
+    touch.points[1].contact = 0x80;
+    return touch;
 }

@@ -137,7 +137,7 @@ IPC_SRC    = src/ipc-client.cpp
 CTL_SRC    = src/ctl.cpp $(IPC_SRC)
 SPOOF_SRC  = src/udev-spoof.c
 
-DAEMON_OBJ = $(BUILD_DIR)/main.o $(BUILD_DIR)/translate.o $(BUILD_DIR)/calibration.o $(BUILD_DIR)/pairing.o $(BUILD_DIR)/fs-util.o $(BUILD_DIR)/functionfs-backend.o $(UNBIND_OBJ) $(HIDBPF_OBJ) \
+DAEMON_OBJ = $(BUILD_DIR)/main.o $(BUILD_DIR)/translate.o $(BUILD_DIR)/ds4t-translate.o $(BUILD_DIR)/calibration.o $(BUILD_DIR)/pairing.o $(BUILD_DIR)/fs-util.o $(BUILD_DIR)/functionfs-backend.o $(UNBIND_OBJ) $(HIDBPF_OBJ) \
              $(BUILD_DIR)/ipc-client.o
 CTL_OBJ    = $(BUILD_DIR)/ctl.o $(BUILD_DIR)/ipc-client.o
 
@@ -172,6 +172,11 @@ $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c -o $@ $<
 
 $(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+# The kernel module's report translation, shared with the daemon so both
+# speak every DS4/DualSense format from one copy (see ds4t-translate.h).
+$(BUILD_DIR)/ds4t-translate.o: kernel/ds4t-translate.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
 -include $(wildcard $(BUILD_DIR)/*.d)
@@ -231,17 +236,20 @@ kernel-test: kernel
 # tests/kernel/debug.config), built by virtme-ng from a kernel source tree:
 #   make kernel-test-debug KERNEL_SRC=~/src/linux
 # The first build takes a while; later ones are incremental.
+# A leading ~ is expanded here: shells leave the one in KERNEL_SRC=~/... alone.
+KERNEL_SRC_DIR = $(patsubst ~%,$(HOME)%,$(KERNEL_SRC))
 kernel-test-debug:
 	@test -n "$(KERNEL_SRC)" || { echo "kernel-test-debug: set KERNEL_SRC to a kernel source tree" >&2; exit 2; }
 	@# vng only applies a fragment to a tree with no .config yet; merge it into
 	@# an existing one, so a change to debug.config reaches a built tree too.
-	cd "$(KERNEL_SRC)" && if [ -f .config ]; then \
+	cd "$(KERNEL_SRC_DIR)" && if [ -f .config ]; then \
 		scripts/kconfig/merge_config.sh -m .config "$(CURDIR)/tests/kernel/debug.config" && \
 		$(MAKE) olddefconfig && vng --build; \
 	else \
 		vng --build -f "$(CURDIR)/tests/kernel/debug.config"; \
 	fi
-	KERNEL_DIR="$(KERNEL_SRC)" tests/kernel/run-vm.sh
+	tests/kernel/check-config.sh "$(KERNEL_SRC_DIR)/.config" tests/kernel/debug.config
+	KERNEL_DIR="$(KERNEL_SRC_DIR)" tests/kernel/run-vm.sh
 
 # Qt 6 settings GUI (ui/). Deliberately kept out of `all`: it needs Qt 6 +
 # CMake, which the daemon itself does not, so a plain `make` still builds the
@@ -486,16 +494,29 @@ $(USB_TEST_BIN)-tsan: $(USB_TEST_SRC) $(wildcard src/*.h tests/stubs/*.h)
 	@mkdir -p $(TEST_BUILD_DIR)
 	$(CXX) $(TEST_CXXFLAGS) -fsanitize=thread -o $@ $(USB_TEST_SRC) $(GTEST_LDFLAGS) -lpthread
 
-test-component: $(COMPONENT_TEST_BIN) $(SPOOF_TEST_BIN) $(SPOOF_STUB_DIR)/libudev.so.1 $(USB_TEST_BIN)
+# The FunctionFS data endpoints (kernel AIO, IN staging, the queued OUT read)
+# against pipes standing in for them; the backend is C, so it is compiled on
+# its own.
+FFS_TEST_BIN = $(TEST_BUILD_DIR)/functionfs-aio-tests
+FFS_TEST_OBJ = $(TEST_BUILD_DIR)/functionfs-backend.o
+$(FFS_TEST_OBJ): src/functionfs-backend.c $(wildcard src/*.h) kernel/ds4t-translate.h
+	@mkdir -p $(TEST_BUILD_DIR)
+	$(CC) -O1 -g $(PRODUCT_WARNINGS) -c -o $@ $<
+$(FFS_TEST_BIN): tests/component/test_functionfs_aio.cpp $(FFS_TEST_OBJ) $(KTRANSLATE_OBJ)
+	@mkdir -p $(TEST_BUILD_DIR)
+	$(CXX) $(TEST_CXXFLAGS) -o $@ $^ $(GTEST_LDFLAGS) -lpthread
+
+test-component: $(COMPONENT_TEST_BIN) $(SPOOF_TEST_BIN) $(SPOOF_STUB_DIR)/libudev.so.1 $(USB_TEST_BIN) $(FFS_TEST_BIN)
 	$(COMPONENT_TEST_BIN) $(GTEST_ARGS)
+	$(FFS_TEST_BIN) $(GTEST_ARGS)
 	LD_LIBRARY_PATH=$(SPOOF_STUB_DIR) $(SPOOF_TEST_BIN) $(GTEST_ARGS)
 	$(USB_TEST_BIN) $(GTEST_ARGS)
 
 # Performance budgets on the per-report hot paths; prints measured ns/op.
 PERF_TEST_BIN = $(TEST_BUILD_DIR)/perf-tests
-$(PERF_TEST_BIN): tests/perf/bench_protocol.cpp src/ipc-client.cpp src/translate.cpp $(wildcard src/*.h)
+$(PERF_TEST_BIN): tests/perf/bench_protocol.cpp src/ipc-client.cpp src/translate.cpp $(KTRANSLATE_OBJ) $(wildcard src/*.h)
 	@mkdir -p $(TEST_BUILD_DIR)
-	$(CXX) $(TEST_CXXFLAGS) -O2 -o $@ tests/perf/bench_protocol.cpp src/ipc-client.cpp src/translate.cpp $(GTEST_LDFLAGS) -lpthread
+	$(CXX) $(TEST_CXXFLAGS) -O2 -o $@ tests/perf/bench_protocol.cpp src/ipc-client.cpp src/translate.cpp $(KTRANSLATE_OBJ) $(GTEST_LDFLAGS) -lpthread
 
 test-perf: $(PERF_TEST_BIN)
 	$(PERF_TEST_BIN) $(GTEST_ARGS)

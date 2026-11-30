@@ -6,8 +6,8 @@ name: Kernel module
 # ships. The module needs real kernel headers, so this lives apart from the
 # daemon's lint and test workflows, which have no use for them.
 #
-# Not covered here: tests/kernel (needs virtme-ng and the HID modules, which
-# GitHub's runner kernel lacks; run `make kernel-test` locally) and the
+# Not covered here: tests/kernel (kernel-vm.yml, by hand on pull requests and
+# on every release; `make kernel-test` locally) and the
 # CachyOS Clang+LTO kernel, which `kernel/Makefile` handles by detecting
 # CONFIG_CC_IS_CLANG and is only tried on a developer machine, together with
 # the Clang static analyzer (`make kernel-lint`).
