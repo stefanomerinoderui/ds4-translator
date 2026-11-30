@@ -61,8 +61,52 @@ vendor-class Xbox descriptors. The rest of this document covers option A.
 A slice of option B was built afterwards as the `kernel` emulation backend
 (section 8, step 7): the module creates a DualShock 4 or DualSense of its own
 and translates into it. The translation is small (a repack of one 64-byte
-report, no remapping), which is what made it reasonable; Xbox types and
-everything the daemon does around the pad stay in user space.
+report, no remapping), which is what made it reasonable; everything the daemon
+does around the pad stays in user space. The Xbox types stayed there too at
+first; the next subsection is why the Xbox 360 moved.
+
+### Xbox pads in the kernel
+
+The Xbox types are vendor-class USB devices that `xpad` binds, not HID
+devices, so only a USB gadget can present them: the daemon's `functionfs`
+backend, or the module's `kernel-usb` gadget. On `functionfs` every report
+crosses user space twice: the daemon reads the pad, builds the Xbox report
+(`build_xbox360_report()`, `build_gip_input_report()`) and writes it to the
+gadget's IN endpoint, and `xpad`'s rumble comes back through the daemon's
+endpoint thread before it is written to the pad. On `kernel-usb` all of that
+happens in `ds4t-vcore.c`, as for the Sony types.
+
+What that gains:
+
+- **Lifetime.** The gadget lives exactly as long as the control fd. A killed
+  daemon leaves nothing behind; on `functionfs` it leaves a configfs gadget
+  and its mount, which the next start must tear down and which can hold the
+  UDC meanwhile.
+- **One path for every type.** The Xbox types no longer need special cases
+  in backend selection, and they follow the physical pad through a
+  Bluetooth/USB switch (`DS4T_IOC_CTL_LINK_VIRTUAL`) as the Sony types do.
+- **Output pacing.** `xpad`'s rumble goes through the core's paced, tested
+  path to the pad (25 ms over Bluetooth) instead of the daemon's relay.
+- **Fewer crossings.** No daemon wakeup between the pad's report and the
+  host's, so less jitter when the machine is busy. Nobody has measured this
+  yet; see below.
+
+What it does not gain:
+
+- **Game compatibility.** `functionfs` already enumerates as a real USB
+  device, so unlike the DS4 (whose version Wine reads), no known game fails
+  on Xbox emulation today.
+- **Latency.** Translation costs microseconds, and the host polls the pad's
+  endpoint every 4 ms; the difference is below what a game can see.
+- **Code.** The `functionfs` Xbox path stays, as the fallback and for every
+  hide method but `driver`.
+
+So the gain is robustness and consistency. The Xbox 360 went first because
+its wire format is the simplest: a fixed 20-byte report, rumble in one packet,
+no Guide event or sequence counters, so it proves the vendor-class gadget on
+its own. The GIP pads (One S, Series X|S) add their Guide packet and two
+sequence counters, kept in the core under one lock; that is the next step,
+after a jitter measurement says whether the last gain is real.
 
 ## 3. Option A design: `hid-ds4-translator`
 
@@ -441,6 +485,23 @@ access, by design. This is already true of the `unlink` method.
      pinned while in use, a busy UDC, and 100 create/destroy cycles, half of
      them killed mid-enumeration. `test-hotswap.sh` runs the daemon's
      Bluetooth/USB switch on it too.
+   - **The Xbox 360 on `kernel-usb`** (`ds4-ctl set-backend xbox kernel-usb`,
+     `set-type xbox360`, falls back to `functionfs`). Done in the VM; see
+     [Xbox pads in the kernel](#xbox-pads-in-the-kernel). A third virtual
+     type (`DS4T_VIRTUAL_XBOX360`, refused without `DS4T_VIRTUAL_F_USB`;
+     added without an ABI bump, since an older module refuses it with
+     `-EINVAL` and the daemon falls back). The gadget presents a vendor-class
+     device as `functionfs` does (`045e:028e`, `bcdDevice` 0x0114, interface
+     `ff/5d/01`, 32-byte endpoints) and answers `xpad`'s vendor request at
+     probe with zeros. `ds4t_build_xbox360()` and
+     `ds4t_parse_xbox360_output()` are held byte for byte to the daemon's
+     translation by the unit tests. `tests/kernel/test-xbox.sh` uses the real
+     `xpad` as the oracle: the identity, input on evdev (Bluetooth, USB and
+     injected), rumble to the pad, `xpad`'s LED packet ignored, a bare-HID
+     Xbox refused, the pad unplugged, the owner SIGKILLed under evdev readers,
+     50 create/destroy cycles half killed mid-probe, and the real daemon
+     switching `kernel-usb` and `functionfs` back and forth. The Xbox One S
+     and Series X|S stay on `functionfs` for now.
 8. **Remove** the workarounds in section 4 only after the module has run as
    the default for a release, keeping `unbind` as the fallback.
 
@@ -464,6 +525,11 @@ access, by design. This is already true of the `unlink` method.
   overwritten by the module's next output report, which it builds from the
   game's own rumble and LED state.
 
+- **The Xbox 360 on `kernel-usb` in games.** Only `xpad` and evdev have seen
+  it, in the VM. Not yet known: XInput games through Proton/Wine (which read
+  `xpad`'s evdev device, as for the `functionfs` pad), Steam Input, and
+  whether the input jitter it was meant to cut is measurable at all (evdev
+  timestamps, `functionfs` against `kernel-usb`, with the machine under load).
 - **Real hardware.** Nothing has run on a physical pad: USB, Bluetooth over
   `bluetoothd`'s `uhid` session (probe timing, the calibration read, output
   report pacing), and unplugging or dropping the link under load.
