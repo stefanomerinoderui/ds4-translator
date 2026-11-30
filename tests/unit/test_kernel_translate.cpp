@@ -170,6 +170,55 @@ TEST(KernelTranslate, Xbox360MatchesDaemon) {
     }
 }
 
+// The GIP pads (Xbox One S, Series X|S): the same, for the FunctionFS
+// gadget's reports.
+TEST(KernelTranslate, GipMatchesDaemon) {
+    for (bool series : {false, true}) {
+        for (uint8_t seed = 0; seed < 32; ++seed) {
+            for (uint8_t hat = 0; hat < 16; ++hat) {
+                auto usb = usb_report(seed, 0);
+                usb[1 + 4] = uint8_t((usb[1 + 4] & 0xF0) | hat);
+                if (seed == 0) {
+                    usb[1] = 0;
+                    usb[2] = 255;
+                    usb[3] = 255;
+                    usb[4] = 0;
+                    usb[1 + 7] = 255; // full triggers
+                    usb[1 + 8] = 255;
+                }
+                ds4t_input k;
+                ASSERT_EQ(0, ds4t_parse_input(usb.data(), usb.size(), &k));
+
+                uint8_t want[FFS_PACKET_MAX], got[DS4T_GIP_SERIES_REPORT_SIZE];
+                const uint8_t seq = uint8_t(seed * 16 + hat);
+                const size_t want_size = build_gip_input_report(input_common(k), series, seq, want);
+                ASSERT_EQ(want_size, ds4t_build_gip(&k, series, seq, got));
+                EXPECT_EQ(0, std::memcmp(want, got, want_size))
+                    << "series=" << series << " seed=" << int(seed) << " hat=" << int(hat);
+            }
+        }
+    }
+}
+
+TEST(KernelTranslate, GipGuideIsTheVirtualKeyPacket) {
+    uint8_t out[DS4T_GIP_GUIDE_SIZE];
+    ds4t_build_gip_guide(true, 5, out);
+    const uint8_t pressed[] = {0x07, 0x20, 5, 0x02, 0x01, 0x5b};
+    EXPECT_EQ(0, std::memcmp(out, pressed, sizeof(pressed)));
+    ds4t_build_gip_guide(false, 6, out);
+    const uint8_t released[] = {0x07, 0x20, 6, 0x02, 0x00, 0x5b};
+    EXPECT_EQ(0, std::memcmp(out, released, sizeof(released)));
+
+    auto usb = usb_report(1, 0);
+    usb[1 + 6] = 0x01; // PS
+    ds4t_input k;
+    ASSERT_EQ(0, ds4t_parse_input(usb.data(), usb.size(), &k));
+    EXPECT_TRUE(ds4t_input_guide(&k));
+    usb[1 + 6] = 0x02; // touchpad click only
+    ASSERT_EQ(0, ds4t_parse_input(usb.data(), usb.size(), &k));
+    EXPECT_FALSE(ds4t_input_guide(&k));
+}
+
 TEST(KernelTranslate, CalibrationCrcIsChecked) {
     std::vector<uint8_t> bt(41);
     bt[0] = 0x05;

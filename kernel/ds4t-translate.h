@@ -34,6 +34,9 @@ extern "C" {
 
 #define DS4T_VIRT_REPORT_SIZE	64	/* both virtual DS4 and DualSense */
 #define DS4T_XBOX360_REPORT_SIZE 20	/* fits in DS4T_VIRT_REPORT_SIZE */
+#define DS4T_GIP_ONE_REPORT_SIZE 18	/* Xbox One S input, GIP 0x20 */
+#define DS4T_GIP_SERIES_REPORT_SIZE 48	/* Xbox Series X|S, room for Share */
+#define DS4T_GIP_GUIDE_SIZE	6	/* GIP 0x07, the Guide button */
 
 #define DS4T_CALIBRATION_SIZE	36	/* feature 0x02 payload, USB layout */
 
@@ -73,6 +76,25 @@ void ds4t_build_dualsense(const struct ds4t_input *in, u8 seq,
  */
 void ds4t_build_xbox360(const struct ds4t_input *in,
 			u8 out[DS4T_XBOX360_REPORT_SIZE]);
+
+/*
+ * Virtual Xbox One S (series false, 18 bytes) or Series X|S (48 bytes) input
+ * report, GIP command 0x20 with sequence number seq, as xpad reads it
+ * (xpadone_process_packet). Guide is not in it: see ds4t_build_gip_guide().
+ * The Series pad's Share button is the DS4 touchpad click; on the One S the
+ * click is View, as Share is. Returns the size written.
+ */
+size_t ds4t_build_gip(const struct ds4t_input *in, bool series, u8 seq,
+		      u8 out[DS4T_GIP_SERIES_REPORT_SIZE]);
+
+/*
+ * The GIP virtual-key packet (0x07) for the Guide button, sequence seq, 6
+ * bytes into out. GIP sends it on its own, only when Guide changes.
+ */
+void ds4t_build_gip_guide(bool pressed, u8 seq, u8 out[DS4T_GIP_GUIDE_SIZE]);
+
+/* Whether a DS4 input holds the PS button, which Xbox pads present as Guide. */
+bool ds4t_input_guide(const struct ds4t_input *in);
 
 void ds4t_decode_ds4_battery(u8 status0, int *percent,
 			     enum ds4t_battery_state *state);
@@ -139,6 +161,15 @@ size_t ds4t_build_pad_output(bool bluetooth, const struct ds4t_output *state,
  */
 unsigned int ds4t_parse_xbox360_output(const u8 *data, size_t len,
 				       struct ds4t_output *out);
+
+/*
+ * Reads a packet xpad sends a GIP pad (Xbox One S, Series X|S): rumble is 09
+ * 00 <seq> 09 00 <motors> <lt> <rt> <strong> <weak> ..., magnitudes 0-127,
+ * scaled to the DS4's 0-255. The init packets xpad sends on open (power,
+ * LED, auth) need no answer and return 0, as anything else.
+ */
+unsigned int ds4t_parse_gip_output(const u8 *data, size_t len,
+				   struct ds4t_output *out);
 
 /*
  * The calibration payload (USB layout) out of a pad's feature report: 0x02,

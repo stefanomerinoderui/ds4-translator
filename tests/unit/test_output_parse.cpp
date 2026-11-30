@@ -208,3 +208,28 @@ TEST(OutputParse, Xbox360RumbleIsReadAndEverythingElseIgnored) {
     EXPECT_EQ(out.motor_left, 1);
     EXPECT_EQ(out.motor_right, 2);
 }
+
+// GIP (Xbox One S, Series X|S): what xpad sends (xpad_play_effect's GIP case,
+// xpad_start_xbox_one's init packets).
+TEST(OutputParse, GipRumbleIsScaledAndInitPacketsIgnored) {
+    ds4t_output out{1, 2, 3, 4, 5};
+    const std::vector<uint8_t> rumble = {0x09, 0x00, 0x03, 0x09, 0x00, 0x0F, 0x00, 0x00, 0x40, 0x7F, 0xFF, 0x00, 0xEB};
+    EXPECT_EQ(ds4t_parse_gip_output(rumble.data(), rumble.size(), &out), unsigned(DS4T_OUT_RUMBLE));
+    EXPECT_EQ(out.motor_left, 0x80);  // strong, 0-127 doubled
+    EXPECT_EQ(out.motor_right, 0xFE); // weak
+    EXPECT_EQ(out.red, 3);
+
+    std::vector<uint8_t> over = rumble;
+    over[8] = 0x80; // out of range: clamped
+    EXPECT_EQ(ds4t_parse_gip_output(over.data(), over.size(), &out), unsigned(DS4T_OUT_RUMBLE));
+    EXPECT_EQ(out.motor_left, 255);
+
+    out = ds4t_output{1, 2, 3, 4, 5};
+    const std::vector<uint8_t> power_on = {0x05, 0x20, 0x00, 0x01, 0x00};
+    EXPECT_EQ(ds4t_parse_gip_output(power_on.data(), power_on.size(), &out), 0u);
+    const std::vector<uint8_t> shortened(rumble.begin(), rumble.begin() + 9);
+    EXPECT_EQ(ds4t_parse_gip_output(shortened.data(), shortened.size(), &out), 0u);
+    EXPECT_EQ(ds4t_parse_gip_output(nullptr, 0, &out), 0u);
+    EXPECT_EQ(out.motor_left, 1);
+    EXPECT_EQ(out.motor_right, 2);
+}
