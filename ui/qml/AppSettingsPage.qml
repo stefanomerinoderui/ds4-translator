@@ -109,7 +109,7 @@ ScrollView {
                 Switch {
                     text: qsTr("Start the applet on login")
                     checked: AppController.autostartEnabled
-                    // Autostart runs the applet with --background, which
+                    // Autostart runs the applet hidden in the tray, which
                     // needs somewhere to sit.
                     enabled: AppController.trayEnabled
                     onToggled: {

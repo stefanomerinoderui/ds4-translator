@@ -10,7 +10,8 @@ ApplicationWindow {
     height: 720
     minimumWidth: 480
     minimumHeight: 560
-    // Started with --background: the applet is running, so the window waits
+    // Started hidden (--background, --autostart, or the start minimized
+    // preference): the applet is running, so the window waits
     // in the tray until the user asks for it.
     visible: !AppController.startHidden
 

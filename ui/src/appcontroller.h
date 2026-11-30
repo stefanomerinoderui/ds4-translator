@@ -81,6 +81,10 @@ public:
     // Called from the tray menu.
     void requestShowWindow() { emit showWindowRequested(); }
 
+    // Whether the login autostart entry is on disk right now. Checked by a
+    // launch made through that entry, before anything else starts.
+    static bool autostartEntryExists();
+
 signals:
     void trayAvailableChanged();
     void trayEnabledChanged();

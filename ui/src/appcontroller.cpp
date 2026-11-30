@@ -32,7 +32,24 @@ AppController::AppController(QObject *parent) : QObject(parent) {
     m_startMinimized = settings.value(QLatin1String(kStartMinimizedKey), false).toBool();
     // The autostart state is not stored in QSettings -- the file on disk is
     // the truth, since the user (or a package) can add or remove it directly.
-    m_autostartEnabled = QFileInfo::exists(autostartFilePath());
+    m_autostartEnabled = autostartEntryExists();
+    // Entries written by earlier versions launch with --background, so a
+    // launch left over after the entry is deleted cannot be recognised (see
+    // --autostart in main.cpp). Rewrite them in the current form; best
+    // effort, since the old entry still works.
+    if (m_autostartEnabled) {
+        QFile entry(autostartFilePath());
+        if (entry.open(QIODevice::ReadOnly | QIODevice::Text) &&
+            !entry.readAll().contains(" --autostart")) {
+            entry.close();
+            QString ignored;
+            (void)writeAutostartFile(&ignored);
+        }
+    }
+}
+
+bool AppController::autostartEntryExists() {
+    return QFileInfo::exists(autostartFilePath());
 }
 
 void AppController::setTrayAvailable(bool available) {
@@ -56,7 +73,7 @@ void AppController::setTrayEnabled(bool enabled) {
     emit trayActiveChanged();
     emit hideOnCloseChanged();
 
-    // Autostart launches the applet with --background, which only makes sense
+    // Autostart launches the applet hidden in the tray, which only makes sense
     // with a tray icon to land in; without one the session would just open a
     // settings window at every login.
     if (!enabled) {
@@ -120,7 +137,7 @@ bool AppController::writeAutostartFile(QString *error) const {
                                  "Type=Application\n"
                                  "Name=DS4 Translator Applet\n"
                                  "Comment=Tray applet for switching the emulated controller type\n"
-                                 "Exec=%1 --background\n"
+                                 "Exec=%1 --autostart\n"
                                  "Icon=input-gaming\n"
                                  "Terminal=false\n"
                                  "NoDisplay=true\n"
