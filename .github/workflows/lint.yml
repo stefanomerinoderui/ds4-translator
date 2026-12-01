@@ -23,6 +23,11 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/setup-deps
+      # Caches the Makefile's single-file compiles across runs; the Makefile
+      # picks ccache up from PATH on its own (see CCACHE there).
+      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        with:
+          key: ${{ github.workflow }}-${{ github.job }}
 
       - name: Lint (release build, warnings-as-errors)
         run: make all

@@ -26,6 +26,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-deps
+      # Caches the Makefile's single-file compiles across runs; the Makefile
+      # picks ccache up from PATH on its own (see CCACHE there).
+      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        with:
+          key: ${{ github.workflow }}-${{ github.job }}
       - name: Build
         run: make all
       - name: Smoke tests
@@ -64,6 +69,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-deps
+      # Caches the Makefile's single-file compiles across runs; the Makefile
+      # picks ccache up from PATH on its own (see CCACHE there).
+      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        with:
+          key: ${{ github.workflow }}-${{ github.job }}
       # Includes the daemon security suite, which uses passwordless sudo
       # (available on GitHub runners) to talk to the socket as another uid.
       - name: Daemon + ds4-ctl integration and security tests
