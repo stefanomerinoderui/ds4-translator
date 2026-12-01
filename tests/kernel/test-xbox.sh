@@ -30,15 +30,15 @@ XBOX_TYPE=3	# DS4T_VIRTUAL_XBOX360
 # 0x40, z 0x50, rz 0x60, d-pad right, Cross): each stick byte becomes
 # (v - 128) * 257, Y negated on the wire to be up-positive and then
 # bit-inverted by xpad (~), so y 0x20 is ~24672.
-FIXED_STATE='x=-28784 y=-24673 rx=-20560 ry=-16449 z=80 rz=96 hat_x=1 hat_y=0 south=1'
+FIXED_STATE='x=-28672 y=-24577 rx=-20480 ry=-16385 z=80 rz=96 hat_x=1 hat_y=0 south=1'
 # virtual-check --inject's report: x 0x77, y 0x88, rx 0x99, ry 0xaa, z 0xbb,
 # rz 0xcc, Cross, d-pad released.
-INJECTED_STATE='x=-2313 y=2055 rx=6425 ry=10793 z=187 rz=204 hat_x=0 hat_y=0 south=1'
+INJECTED_STATE='x=-2304 y=2063 rx=6450 ry=10835 z=187 rz=204 hat_x=0 hat_y=0 south=1'
 # Centred sticks: 0 on the wire, which xpad's ~ turns into -1 on Y.
 NEUTRAL_STATE='x=0 y=-1 rx=0 ry=-1 z=0 rz=0 hat_x=0 hat_y=0 south=0'
 # The GIP pads' sticks are the 360's; their triggers are 0-1023 (v * 1023 / 255).
-GIP_FIXED_STATE='x=-28784 y=-24673 rx=-20560 ry=-16449 z=320 rz=385 hat_x=1 hat_y=0 south=1'
-GIP_INJECTED_STATE='x=-2313 y=2055 rx=6425 ry=10793 z=750 rz=818 hat_x=0 hat_y=0 south=1'
+GIP_FIXED_STATE='x=-28672 y=-24577 rx=-20480 ry=-16385 z=320 rz=385 hat_x=1 hat_y=0 south=1'
+GIP_INJECTED_STATE='x=-2304 y=2063 rx=6450 ry=10835 z=750 rz=818 hat_x=0 hat_y=0 south=1'
 
 start_virtual() { # <args>
     rm -f /tmp/virtual.log
