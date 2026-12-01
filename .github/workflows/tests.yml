@@ -100,6 +100,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      # The Makefile checks its build dependencies for every target.
+      - uses: ./.github/actions/setup-deps
       - name: Install CBMC
         run: |
           sudo apt-get update
