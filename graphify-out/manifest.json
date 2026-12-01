@@ -564,9 +564,9 @@
     "semantic_hash": ""
   },
   "docs/kernel-driver.md": {
-    "mtime": 1796101433.4997358,
-    "seen": 1796101439.3908472,
-    "ast_hash": "886c73d9a6ccfb20b03ed54d569ab1af",
+    "mtime": 1796102785.2842038,
+    "seen": 1796102824.5815754,
+    "ast_hash": "58dbfcf35f816c83d59a70a09288d98d",
     "semantic_hash": ""
   },
   "docs/security-findings.md": {
@@ -744,15 +744,15 @@
     "semantic_hash": ""
   },
   "kernel/ds4t-vcore.c": {
-    "mtime": 1796075114.7615266,
-    "seen": 1796075725.100744,
-    "ast_hash": "1a633c701c8ea691466cc7841820f7d3",
+    "mtime": 1796102369.7237988,
+    "seen": 1796102824.5809991,
+    "ast_hash": "00aa0dbc859aae73bda5219bd291de7d",
     "semantic_hash": ""
   },
   "kernel/ds4t-vcore.h": {
-    "mtime": 1796075111.1391435,
-    "seen": 1796075725.100748,
-    "ast_hash": "1ca1bce7e331f573a2a3bf79f2d9d378",
+    "mtime": 1796102369.723574,
+    "seen": 1796102824.5810034,
+    "ast_hash": "63c1dfe37b5442468b27a66f8c646ae7",
     "semantic_hash": ""
   },
   "kernel/ds4t-vhid.c": {
@@ -870,9 +870,9 @@
     "semantic_hash": ""
   },
   "tests/kernel/virtual-check.c": {
-    "mtime": 1796085428.9441721,
-    "seen": 1796088730.5347679,
-    "ast_hash": "a63191edc746a39368441c83fa70fed3",
+    "mtime": 1796102171.6005075,
+    "seen": 1796102824.5813065,
+    "ast_hash": "2eb6707dbffe17c388575103a4c895f8",
     "semantic_hash": ""
   },
   "tests/unit/test_bt_suppression.cpp": {
@@ -984,9 +984,9 @@
     "semantic_hash": ""
   },
   "tests/kernel/test-xbox.sh": {
-    "mtime": 1796075114.833539,
-    "seen": 1796075725.1010394,
-    "ast_hash": "9372c902bafae2d17e10bf4e5af04161",
+    "mtime": 1796102171.6007156,
+    "seen": 1796102824.581298,
+    "ast_hash": "3acd973e98d2a8312a1b447c4efddd13",
     "semantic_hash": ""
   },
   "docs/technical-details.md": {
