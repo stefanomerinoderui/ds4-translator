@@ -172,6 +172,9 @@ debug: CXXFLAGS = -O0 -g $(STRICT_WARNINGS) $(PRODUCT_WARNINGS_CXX) $(HARDEN_FLA
                   -DHID_BPF_OBJ_PATH=\"$(HIDBPF_INSTALL_PATH)\" $(UNBIND_CXXFLAGS) $(HIDBPF_CXXFLAGS)
 debug: CFLAGS   = -O0 -g $(STRICT_WARNINGS) $(PRODUCT_WARNINGS) $(HARDEN_FLAGS) -DDS4_DEBUG $(UNBIND_CXXFLAGS)
 debug: clean all
+# `make -j debug` ran `clean` alongside `all`, deleting build/ under the compiles.
+# Run debug's own prerequisites in order; `all`'s targets still build in parallel.
+.NOTPARALLEL: debug
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
