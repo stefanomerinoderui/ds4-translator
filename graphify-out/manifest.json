@@ -726,9 +726,9 @@
     "semantic_hash": ""
   },
   "kernel/ds4t-translate.c": {
-    "mtime": 1796082720.3601282,
-    "seen": 1796084970.182622,
-    "ast_hash": "3aa49ff77a70c599a0a5887c97700967",
+    "mtime": 1796086412.4144843,
+    "seen": 1796086570.1119766,
+    "ast_hash": "a379e63556620846f16b84821558e8bb",
     "semantic_hash": ""
   },
   "kernel/ds4t-translate.h": {
@@ -882,9 +882,9 @@
     "semantic_hash": ""
   },
   "tests/unit/test_kernel_translate.cpp": {
-    "mtime": 1796082720.3698425,
-    "seen": 1796084970.1829603,
-    "ast_hash": "7eecec20eee1c73b885826a48b374b29",
+    "mtime": 1796086345.1902602,
+    "seen": 1796086570.112115,
+    "ast_hash": "e5ca446e2c592afffdf8147712986430",
     "semantic_hash": ""
   },
   "tests/unit/test_output_parse.cpp": {
@@ -999,6 +999,36 @@
     "mtime": 1796086000.9118657,
     "seen": 1796086209.565639,
     "ast_hash": "e5ac8ea7204ec19eb04b8733ba218b1b",
+    "semantic_hash": ""
+  },
+  "tests/cbmc/cbmc.h": {
+    "mtime": 1796086257.0655992,
+    "seen": 1796086570.112034,
+    "ast_hash": "f6b674242bc89baef29802a86b5e4b36",
+    "semantic_hash": ""
+  },
+  "tests/cbmc/proof_build_virtual_reports.c": {
+    "mtime": 1796086323.188318,
+    "seen": 1796086570.1120358,
+    "ast_hash": "5251c2dbafc2d4e7ea96e7ab31875831",
+    "semantic_hash": ""
+  },
+  "tests/cbmc/proof_crc32.c": {
+    "mtime": 1796086257.0665991,
+    "seen": 1796086570.1120372,
+    "ast_hash": "914d8d86400b2c756bbe7cab877d9f64",
+    "semantic_hash": ""
+  },
+  "tests/cbmc/proof_parse_input_safe.c": {
+    "mtime": 1796086323.185367,
+    "seen": 1796086570.1120381,
+    "ast_hash": "edc58fb447f5a8a46744576f88ab65c3",
+    "semantic_hash": ""
+  },
+  "tests/cbmc/proof_parse_input_usb_bt_agree.c": {
+    "mtime": 1796086323.1873205,
+    "seen": 1796086570.1120417,
+    "ast_hash": "dd5a5a815bc77465e18b7053f689326b",
     "semantic_hash": ""
   }
 }
