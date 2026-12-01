@@ -9,7 +9,9 @@ section 8 records where each step of the plan stands.
 Statements about kernel behavior that have not been checked against real
 hardware or the current kernel source are marked **(verify)**. What was
 checked in a virtual machine, against the real `hid-playstation`, is said
-so; nothing has run on a physical controller yet.
+so. The module has since run on a physical DualShock 4 too, over USB and
+Bluetooth with the `driver` hide method; see "Not yet validated" in
+section 8 for what that covered.
 
 ## 1. Why consider a kernel module
 
@@ -71,7 +73,8 @@ The Xbox types are vendor-class USB devices that `xpad` binds, not HID
 devices, so only a USB gadget can present them: the daemon's `functionfs`
 backend, or the module's `kernel-usb` gadget. On `functionfs` every report
 crosses user space twice: the daemon reads the pad, builds the Xbox report
-(`build_xbox360_report()`, `build_gip_input_report()`) and writes it to the
+(with the module's own builders, `ds4t_build_xbox360()` and
+`ds4t_build_gip()`, compiled into the daemon too) and writes it to the
 gadget's IN endpoint, and `xpad`'s rumble comes back through the daemon's
 endpoint thread before it is written to the pad. On `kernel-usb` all of that
 happens in `ds4t-vcore.c`, as for the Sony types.
@@ -548,35 +551,46 @@ access, by design. This is already true of the `unlink` method.
   Steam Input, and whether the input jitter it was meant to cut is
   measurable at all (evdev timestamps, `functionfs` against `kernel-usb`,
   with the machine under load).
-- **Real hardware.** Nothing has run on a physical pad: USB, Bluetooth over
-  `bluetoothd`'s `uhid` session (probe timing, the calibration read, output
-  report pacing), and unplugging or dropping the link under load.
+- **Real hardware.** The module is in daily use on a physical DualShock 4
+  with the `driver` hide method, over Bluetooth (`bluetoothd`'s `uhid`
+  session) and USB. That covers probe, the calibration read, output pacing,
+  the games above, and a real Bluetooth-to-USB switch through the module.
+  Not yet seen: dropping the link under load. Once, after hours idle on
+  Bluetooth, plugging the cable did not switch to USB, because the PC never
+  enumerated the pad on USB at all (no USB event in the kernel log). That
+  happens below the module, so it is not counted against it.
 - **A debug kernel.** The host kernel has no KASAN or lockdep; the slab
   debugging above covers memory errors, not lock ordering. `make
-  kernel-test-debug KERNEL_SRC=<linux tree>` builds one from
+  kernel-test-debug KERNEL_SRC=<linux tree>` (or `KERNEL_SRC=` in a local
+  `.env`, see `.env.example`) builds one from
   `tests/kernel/debug.config` (KASAN, lockdep, atomic-sleep and object
   debugging, UBSAN, kmemleak, failslab) and runs every suite on it, plus
   `test-faults.sh`: each allocation of the create ioctl failed in turn, for
-  both frontends, then a kmemleak scan. Run on 6.18, one VM boot per suite:
-  every suite passes, every injected failure unwinds, nothing leaks. It found
+  every frontend (HID, USB, and the Xbox 360 and Series X|S gadgets), then a
+  kmemleak scan. Run on 6.18 and 7.4-rc5, one VM boot per suite, the Xbox
+  suite included: every suite passes, every injected failure unwinds, nothing
+  leaks. A type change on a USB backend can take over 10 s to probe there;
+  `virtual-check --observe` waits as long as the test asks. It found
   two upstream bugs, neither in this module, that the suites now step around:
   `hid_add_device()` ignores a failed `dev_set_name()` and oopses on the NULL
   name (failslab is kept off that call), and `hid-playstation`'s DualSense
   output worker reports the headset jack under its own lock, the reverse of
   its rumble path's order (lockdep; reported as KNOWN, and lockdep is off for
   the rest of that suite's boot).
-- **Making `driver` the default.** It stays opt-in until the two points
-  above are settled; flipping a default is a decision for the maintainer,
-  not something this work can justify with a fake pad.
+- **Making `driver` the default.** It stays opt-in. With real-hardware use
+  and the debug kernel behind it, flipping the default is now a decision for
+  the maintainer rather than an open technical question.
 - **Bluetooth to USB upgrade.** The daemon's hot-swap for this method does
   not unbind anything: the module claims both interfaces of a pad and
   hid-playstation's duplicate-MAC refusal never comes into play, so the daemon
   just drops the Bluetooth connection and opens the USB node once the module
-  has created it (`main.cpp`, next to the HID-BPF upgrade). Only the node
-  lookup is tested (`test_driver_transport.cpp`); the VM cannot exercise the
-  switch itself, because the daemon deliberately ignores USB-bus `uhid`
-  devices, which is all a fake can be. Unplugging the cable falls back to
-  Bluetooth through the ordinary reconnect.
+  has created it (`main.cpp`, next to the HID-BPF upgrade). The node lookup
+  is unit tested (`test_driver_transport.cpp`), and `test-hotswap.sh` runs
+  the switch itself in the VM with two fake pads sharing one MAC
+  (`DS4_TEST_UHID_USB_IS_PHYSICAL` lets the USB one count as real), on the
+  `kernel`, `functionfs` and `kernel-usb` backends, with and without a type
+  change while on USB. It has also worked on a physical pad. Unplugging the
+  cable falls back to Bluetooth through the ordinary reconnect.
 
 ## 9. Packaging as a separate package
 
