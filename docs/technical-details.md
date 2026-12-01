@@ -145,7 +145,7 @@ Tests require no root privileges and no physical controller. They use GoogleTest
 
 ```bash
 make test                  # unit + component + smoke + completion + integration + security-static + hwtest
-make test-unit             # protocol, translation, shared builders, calibration, pairing, coverage, parsers (tests/unit)
+make test-unit             # protocol, translation, shared builders, calibration, pairing, coverage, parsers, exhaustive sweeps (tests/unit)
 make test-component        # IPC, driver, FunctionFS AIO, udev-spoof, USB transport against stubs (tests/component)
 make test-smoke            # built binaries start and reject bad input (tests/smoke)
 make test-completion       # bash/fish/zsh tab-completion of ds4-ctl (tests/completion)
@@ -158,6 +158,8 @@ make test-security-static  # hardening flags, systemd unit, udev rules, workflow
 make test-hwtest           # hardware-test runner's own tests (Python, tools/hwtest)
 make test-unit GTEST_FILTER='*Golden*'   # narrow to matching tests
 ```
+
+The `Exhaustive*` suites ([`tests/unit/test_translate_exhaustive.cpp`](../tests/unit/test_translate_exhaustive.cpp)) and the `Every*` stick-coverage tests check every possible input of the small translation helpers: all stick and hat values, all 2^24 DS4 button combinations for the Xbox 360 and GIP reports, every battery status byte and every integer stick position. Expectations come from mapping tables written from the wire formats, not from the code under test. Under ASan/TSan the button sweeps cover the 18 meaningful bits in full and the six frame-counter bits through four patterns, to keep those runs short.
 
 `DS4_RUNTIME_DIR`, `DS4_STATE_DIR`, and `DS4_CONFIG_PATH` (see [`src/paths.h`](../src/paths.h)) relocate the daemon's socket, state, and config, allowing integration tests to run alongside a production daemon. The daemon refuses to start while a production daemon is active unless `DS4_TEST_FORCE=1` is set. Every PR and release tag runs CI through [`.github/workflows/tests.yml`](../.github/workflows/tests.yml) (and debug-kernel VM suites run on demand and for releases via [`.github/workflows/kernel-vm.yml`](../.github/workflows/kernel-vm.yml)). Bug fixes should add a test in the `Regression` suite.
 

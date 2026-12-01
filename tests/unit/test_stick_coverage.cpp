@@ -121,3 +121,32 @@ TEST(StickCircularity, CentreSamplesAreIgnoredAndBucketZeroPointsRight) {
     c.reset();
     EXPECT_DOUBLE_EQ(c.coverage(), 0.0);
 }
+
+// Every integer stick position, fed in one pass: if fewer than
+// kBucketsForCircle of the angle buckets were reachable at the minimum
+// radius, the calibration circle could never complete on real hardware.
+TEST(StickCoverage, EveryPositionCanCompleteACircle) {
+    StickCoverage c;
+    for (int x = 0; x <= 255; ++x) {
+        for (int y = 0; y <= 255; ++y) {
+            const auto ux = static_cast<uint8_t>(x);
+            const auto uy = static_cast<uint8_t>(y);
+            c.add(ux, uy, ux, uy);
+        }
+    }
+    EXPECT_GE(c.circles(StickCoverage::Left), 1);
+    EXPECT_GE(c.circles(StickCoverage::Right), 1);
+}
+
+TEST(StickCircularity, EveryBucketIsReachable) {
+    StickCircularity c;
+    for (int x = 0; x <= 255; ++x) {
+        for (int y = 0; y <= 255; ++y) {
+            c.add(static_cast<uint8_t>(x), static_cast<uint8_t>(y));
+        }
+    }
+    EXPECT_DOUBLE_EQ(c.coverage(), 1.0);
+    for (size_t i = 0; i < StickCircularity::kBuckets; ++i) {
+        EXPECT_GE(c.max_radius()[i], StickCircularity::kMinRadius) << "bucket " << i;
+    }
+}

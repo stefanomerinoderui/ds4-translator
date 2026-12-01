@@ -156,8 +156,8 @@
     "semantic_hash": ""
   },
   "src/translate.cpp": {
-    "mtime": 1796084594.4616678,
-    "seen": 1796084970.1827548,
+    "mtime": 1796085840.4087005,
+    "seen": 1796085967.4249578,
     "ast_hash": "163d884e2e1afd9cf212efb84fe3ce76",
     "semantic_hash": ""
   },
@@ -912,9 +912,9 @@
     "semantic_hash": ""
   },
   "tests/unit/test_stick_coverage.cpp": {
-    "mtime": 1796082720.3698425,
-    "seen": 1796084970.1829777,
-    "ast_hash": "b2d687966798e7287492d2e08979a139",
+    "mtime": 1796085131.2132201,
+    "seen": 1796085967.425121,
+    "ast_hash": "121de7a14d0b2d6a738bbc8035d26be0",
     "semantic_hash": ""
   },
   "ui/src/calibrationcontroller.cpp": {
@@ -984,9 +984,15 @@
     "semantic_hash": ""
   },
   "docs/technical-details.md": {
-    "mtime": 1796082720.3535306,
-    "seen": 1796084970.1831594,
-    "ast_hash": "b9df91e69bce183ab7a4968a1b36adf6",
+    "mtime": 1796085879.6272588,
+    "seen": 1796085967.4252381,
+    "ast_hash": "756529f84d8eddfd32c07d7a2345294c",
+    "semantic_hash": ""
+  },
+  "tests/unit/test_translate_exhaustive.cpp": {
+    "mtime": 1796085523.2688448,
+    "seen": 1796085967.425126,
+    "ast_hash": "fe79a51f690a326bd57b2f32005a62c3",
     "semantic_hash": ""
   }
 }
