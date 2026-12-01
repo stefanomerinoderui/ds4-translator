@@ -984,9 +984,9 @@
     "semantic_hash": ""
   },
   "tests/kernel/test-xbox.sh": {
-    "mtime": 1796136029.0347762,
-    "seen": 1796136875.9758205,
-    "ast_hash": "3f251b750693ac63c6005349b0b92884",
+    "mtime": 1796137382.6837819,
+    "seen": 1796137482.5967915,
+    "ast_hash": "6d6a46e9bcd2e90fb5b1494f9f4a2257",
     "semantic_hash": ""
   },
   "docs/technical-details.md": {
