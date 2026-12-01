@@ -6,6 +6,16 @@
 # real version if a user extracts and rebuilds it themselves.
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || cat VERSION 2>/dev/null || echo unknown)
 
+# Per-checkout settings from a .env file next to this Makefile (never
+# committed; see .env.example), such as KERNEL_SRC for kernel-test-debug.
+# Plain KEY=value lines; comments and anything else are skipped. A value
+# only applies when the variable is not already set, so the command line and
+# the environment still win (a plain `include .env` would override the
+# environment).
+ENV_FILE_VARS := $(shell sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' .env 2>/dev/null)
+$(foreach v,$(ENV_FILE_VARS),$(if $(filter undefined default,$(origin $(v))),\
+    $(eval $(v) := $(shell sed -n 's/^$(v)=//p' .env | tail -n 1))))
+
 CXX = g++
 CC  = gcc
 
@@ -240,11 +250,12 @@ kernel-test: kernel
 # The same suites on a debug kernel (KASAN, lockdep, kmemleak, failslab; see
 # tests/kernel/debug.config), built by virtme-ng from a kernel source tree:
 #   make kernel-test-debug KERNEL_SRC=~/src/linux
+# or with KERNEL_SRC=~/src/linux in .env, just `make kernel-test-debug`.
 # The first build takes a while; later ones are incremental.
 # A leading ~ is expanded here: shells leave the one in KERNEL_SRC=~/... alone.
 KERNEL_SRC_DIR = $(patsubst ~%,$(HOME)%,$(KERNEL_SRC))
 kernel-test-debug:
-	@test -n "$(KERNEL_SRC)" || { echo "kernel-test-debug: set KERNEL_SRC to a kernel source tree" >&2; exit 2; }
+	@test -n "$(KERNEL_SRC)" || { echo "kernel-test-debug: set KERNEL_SRC to a kernel source tree (on the command line or in .env)" >&2; exit 2; }
 	@# vng only applies a fragment to a tree with no .config yet; merge it into
 	@# an existing one, so a change to debug.config reaches a built tree too.
 	cd "$(KERNEL_SRC_DIR)" && if [ -f .config ]; then \

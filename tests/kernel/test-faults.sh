@@ -37,10 +37,13 @@ modprobe hid_playstation || { echo "hid_playstation unavailable"; exit 1; }
 backends=(hid)
 if modprobe dummy_hcd 2>/dev/null && modprobe libcomposite 2>/dev/null && [ -f "$GADGET_KO" ]; then
     backends+=(usb)
+    # The Xbox 360 and Series X|S (GIP) pads: the same gadget frontend, xpad
+    # on the host side.
+    modprobe xpad 2>/dev/null && backends+=(xbox gip)
 fi
 unload_modules
 insmod "$KO" || { echo "insmod failed"; exit 1; }
-[ "${backends[*]}" = "hid usb" ] && { insmod "$GADGET_KO" || { echo "insmod ds4t-gadget failed"; exit 1; }; }
+[ "${#backends[@]}" -gt 1 ] && { insmod "$GADGET_KO" || { echo "insmod ds4t-gadget failed"; exit 1; }; }
 
 # Sleeping allocations too (all of create's are GFP_KERNEL), every time asked,
 # no log flood.
@@ -69,11 +72,13 @@ start_pad usb "$MAC_PAD" --fixed 1 --stream 1 || nok "fake pad did not become re
 
 for backend in "${backends[@]}"; do
     echo "# every allocation of the create ioctl failing in turn ($backend frontend)"
-    usb=()
-    [ "$backend" = usb ] && usb=(--usb)
+    usb=() type=1
+    [ "$backend" != hid ] && usb=(--usb)
+    [ "$backend" = xbox ] && type=3
+    [ "$backend" = gip ] && type=5
     injected=0 bad=0 done_at=
     for n in $(seq "${FAULT_STEPS:-300}"); do
-        "$VCHECK" "${usb[@]}" --type 1 --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --fail-nth "$n" --hold 0 \
+        "$VCHECK" "${usb[@]}" --type "$type" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --fail-nth "$n" --hold 0 \
             >/tmp/fault.log 2>&1
         left=$(sed -n 's/^fail-nth left=//p' /tmp/fault.log)
         echo "#   fail-nth $n: left=${left:-?} $(grep -m1 -e '^create failed' -e '^evdev found' -e '^no event node' /tmp/fault.log)"

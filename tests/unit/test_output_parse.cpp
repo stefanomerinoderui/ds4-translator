@@ -3,6 +3,7 @@
 // hid-playstation, SDL and Steam produce.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <vector>
 
 #include "ds4t-translate.h"
@@ -185,4 +186,53 @@ TEST(OutputMerge, RumbleAloneDoesNotUseUpTheSkip) {
     const ds4t_output req{ 10, 20, 1, 2, 3 };
     ds4t_merge_output(DS4T_OUT_RUMBLE, &req, &skip_led, &state);
     EXPECT_TRUE(skip_led);
+}
+
+// Xbox 360: what xpad sends (xpad_play_effect, xpad_send_led_command).
+TEST(OutputParse, Xbox360RumbleIsReadAndEverythingElseIgnored) {
+    ds4t_output out{1, 2, 3, 4, 5};
+    const std::vector<uint8_t> rumble = {0x00, 0x08, 0x00, 0xC0, 0x30, 0x00, 0x00, 0x00};
+    EXPECT_EQ(ds4t_parse_xbox360_output(rumble.data(), rumble.size(), &out), unsigned(DS4T_OUT_RUMBLE));
+    EXPECT_EQ(out.motor_left, 0xC0);  // strong
+    EXPECT_EQ(out.motor_right, 0x30); // weak
+    EXPECT_EQ(out.red, 3);            // no light bar on an Xbox pad: untouched
+    EXPECT_EQ(out.blue, 5);
+
+    out = ds4t_output{1, 2, 3, 4, 5};
+    const std::vector<uint8_t> led = {0x01, 0x03, 0x02};
+    EXPECT_EQ(ds4t_parse_xbox360_output(led.data(), led.size(), &out), 0u);
+    const std::vector<uint8_t> shortened(rumble.begin(), rumble.begin() + 4);
+    EXPECT_EQ(ds4t_parse_xbox360_output(shortened.data(), shortened.size(), &out), 0u);
+    const std::vector<uint8_t> other = {0x00, 0x09, 0x00, 0xC0, 0x30};
+    EXPECT_EQ(ds4t_parse_xbox360_output(other.data(), other.size(), &out), 0u);
+    EXPECT_EQ(ds4t_parse_xbox360_output(nullptr, 0, &out), 0u);
+    EXPECT_EQ(out.motor_left, 1);
+    EXPECT_EQ(out.motor_right, 2);
+}
+
+// GIP (Xbox One S, Series X|S): what xpad sends (xpad_play_effect's GIP case,
+// xpad_start_xbox_one's init packets).
+TEST(OutputParse, GipRumbleIsScaledAndInitPacketsIgnored) {
+    ds4t_output out{1, 2, 3, 4, 5};
+    // std::array: GCC's -Wnull-dereference at -O1 (CI) flags the copy below
+    // when it is a std::vector.
+    const std::array<uint8_t, 13> rumble = {0x09, 0x00, 0x03, 0x09, 0x00, 0x0F, 0x00, 0x00, 0x40, 0x7F, 0xFF, 0x00, 0xEB};
+    EXPECT_EQ(ds4t_parse_gip_output(rumble.data(), rumble.size(), &out), unsigned(DS4T_OUT_RUMBLE));
+    EXPECT_EQ(out.motor_left, 0x80);  // strong, 0-127 doubled
+    EXPECT_EQ(out.motor_right, 0xFE); // weak
+    EXPECT_EQ(out.red, 3);
+
+    std::array<uint8_t, 13> over = rumble;
+    over[8] = 0x80; // out of range: clamped
+    EXPECT_EQ(ds4t_parse_gip_output(over.data(), over.size(), &out), unsigned(DS4T_OUT_RUMBLE));
+    EXPECT_EQ(out.motor_left, 255);
+
+    out = ds4t_output{1, 2, 3, 4, 5};
+    const std::vector<uint8_t> power_on = {0x05, 0x20, 0x00, 0x01, 0x00};
+    EXPECT_EQ(ds4t_parse_gip_output(power_on.data(), power_on.size(), &out), 0u);
+    const std::vector<uint8_t> shortened(rumble.begin(), rumble.begin() + 9);
+    EXPECT_EQ(ds4t_parse_gip_output(shortened.data(), shortened.size(), &out), 0u);
+    EXPECT_EQ(ds4t_parse_gip_output(nullptr, 0, &out), 0u);
+    EXPECT_EQ(out.motor_left, 1);
+    EXPECT_EQ(out.motor_right, 2);
 }

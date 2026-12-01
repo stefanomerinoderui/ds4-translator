@@ -19,10 +19,10 @@ Changes the target virtual controller emulation type to a Sony DualShock 4.
 Changes the target virtual controller emulation type to a Sony DualSense.
 .TP
 .B set-type xbox360
-Changes the target virtual controller emulation type to a wired Microsoft Xbox 360 pad (bound by the kernel's xpad driver). Always uses the functionfs backend; gyro, touchpad, lightbar and battery have no Xbox 360 equivalent, rumble is passed through.
+Changes the target virtual controller emulation type to a wired Microsoft Xbox 360 pad (bound by the kernel's xpad driver). Uses the functionfs or kernel-usb backend (see set-backend xbox); gyro, touchpad, lightbar and battery have no Xbox 360 equivalent, rumble is passed through.
 .TP
 .B set-type xboxone
-Changes the target virtual controller emulation type to a Microsoft Xbox One S pad (GIP protocol, bound by the kernel's xpad driver). Always uses the functionfs backend, like xbox360.
+Changes the target virtual controller emulation type to a Microsoft Xbox One S pad (GIP protocol, bound by the kernel's xpad driver). Uses the same backend as xbox360.
 .TP
 .B set-type xboxseries
 Like xboxone, but presents an Xbox Series X|S pad, whose Share button is driven by the DS4 touchpad click.
@@ -30,8 +30,11 @@ Like xboxone, but presents an Xbox Series X|S pad, whose Share button is driven 
 .B set-type none
 Disables virtual controller emulation.
 .TP
-.B set-backend <ds4|dualsense> <uhid|functionfs>
-Changes that controller type's virtual device backend. Takes effect immediately if that type is currently active, otherwise persists for the next time it's selected via set-type. Defaults: dualsense=uhid, ds4=functionfs (uhid is not reliably detected as a DS4 in some Wine/Proton titles; functionfs is).
+.B set-backend <ds4|dualsense> <uhid|functionfs|kernel|kernel-usb>
+Changes that controller type's virtual device backend. Takes effect immediately if that type is currently active, otherwise persists for the next time it's selected via set-type. Defaults: dualsense=uhid, ds4=functionfs (uhid is not reliably detected as a DS4 in some Wine/Proton titles; functionfs is). kernel has the hid-ds4-translator module create the pad and translate in the kernel (needs set-hide-method driver, falls back to uhid); kernel-usb does the same as a USB gadget on dummy_hcd (the ds4t-gadget module, falls back to functionfs).
+.TP
+.B set-backend xbox <functionfs|kernel-usb>
+The same for the three Xbox types, which are vendor-class USB devices and so only exist on these two backends. Default: functionfs.
 .TP
 .B set-name <ds4|dualsense> <name>
 Overrides the controller name/product string reported to the OS for that controller type (max 63 bytes, no newlines). Takes effect immediately (recreating the virtual device, with a brief input interruption) if that type is currently active, otherwise persists for the next time it's selected via set-type. The vendor ID stays Sony's regardless, so some games/drivers that cross-check name against vendor ID may treat a custom name with suspicion.

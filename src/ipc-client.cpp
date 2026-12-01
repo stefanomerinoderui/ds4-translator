@@ -214,6 +214,16 @@ const std::vector<std::string> &backend_values() {
     return values;
 }
 
+const std::vector<std::string> &backend_controller_values() {
+    static const std::vector<std::string> values = {"ds4", "dualsense", "xbox"};
+    return values;
+}
+
+const std::vector<std::string> &xbox_backend_values() {
+    static const std::vector<std::string> values = {"functionfs", "kernel-usb"};
+    return values;
+}
+
 const std::vector<std::string> &hide_method_values() {
     static const std::vector<std::string> values = {"legacy", "unbind", "unlink", "driver"};
     return values;
@@ -347,8 +357,9 @@ std::string build_set_type(const std::string &type, std::string *error) {
 
 std::string build_set_backend(const std::string &controller, const std::string &backend,
                               std::string *error) {
-    if (!check_value(controller, controller_values(), "controller type", error) ||
-        !check_value(backend, backend_values(), "backend", error)) {
+    const auto &backends = controller == "xbox" ? xbox_backend_values() : backend_values();
+    if (!check_value(controller, backend_controller_values(), "controller type", error) ||
+        !check_value(backend, backends, "backend", error)) {
         return std::string();
     }
     return "set-backend " + controller + " " + backend;

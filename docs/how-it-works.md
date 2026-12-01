@@ -206,7 +206,7 @@ device and is confirmed to fix that detection failure. DualSense emulation
 never showed the issue on either backend.
 
 DS4 and DualSense each have their own independent backend setting because
-of this — `ds4-ctl set-backend <ds4|dualsense> <uhid|functionfs|kernel>`, persisted
+of this — `ds4-ctl set-backend <ds4|dualsense> <uhid|functionfs|kernel|kernel-usb>`, persisted
 to `/etc/ds4-translator.conf` as `backend_ds4=`/`backend_dualsense=`
 alongside `type=`, defaulting to `ds4=functionfs`, `dualsense=uhid`. Either
 type can still be pointed at either backend if wanted (`functionfs` works
@@ -218,6 +218,14 @@ the virtual DS4/DualSense itself and translates the claimed pad's reports in
 the kernel, relaying rumble and LED back, so the daemon only configures it. It
 needs `ds4-ctl set-hide-method driver` and the module; without them the daemon
 logs why and uses `uhid`. Like `uhid`, the pad it creates has no USB parent.
+
+The three Xbox types are vendor-class USB devices that `xpad` binds, which
+neither `uhid` nor the `kernel` backend's bare HID device can express, so they
+have a setting of their own: `ds4-ctl set-backend xbox <functionfs|kernel-usb>`,
+persisted as `backend_xbox=` (default `functionfs`). With `kernel-usb` the
+module's USB gadget presents the Xbox pad and translates into it in the
+kernel ([kernel-driver.md](kernel-driver.md#xbox-pads-in-the-kernel)); if
+it cannot, the daemon falls back to `functionfs`.
 
 `functionfs` builds the gadget via configfs
 (`/sys/kernel/config/usb_gadget/`) using the generic `ffs` function, mounted

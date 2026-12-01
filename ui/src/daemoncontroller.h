@@ -41,6 +41,7 @@ class DaemonController : public QObject {
     Q_PROPERTY(QString emulationType READ emulationType NOTIFY statusChanged)
     Q_PROPERTY(QString ds4Backend READ ds4Backend NOTIFY statusChanged)
     Q_PROPERTY(QString dualsenseBackend READ dualsenseBackend NOTIFY statusChanged)
+    Q_PROPERTY(QString xboxBackend READ xboxBackend NOTIFY statusChanged)
     Q_PROPERTY(QString hideMethod READ hideMethod NOTIFY statusChanged)
     Q_PROPERTY(QString ds4Name READ ds4Name NOTIFY statusChanged)
     Q_PROPERTY(QString dualsenseName READ dualsenseName NOTIFY statusChanged)
@@ -61,6 +62,7 @@ public:
     QString emulationType() const { return m_emulationType; }
     QString ds4Backend() const { return m_ds4Backend; }
     QString dualsenseBackend() const { return m_dualsenseBackend; }
+    QString xboxBackend() const { return m_xboxBackend; }
     QString hideMethod() const { return m_hideMethod; }
     QString ds4Name() const { return m_ds4Name; }
     QString dualsenseName() const { return m_dualsenseName; }
@@ -75,6 +77,8 @@ public:
     // change order.
     Q_INVOKABLE QStringList typeValues() const;
     Q_INVOKABLE QStringList backendValues() const;
+    // The Xbox types are USB devices only: functionfs or kernel-usb.
+    Q_INVOKABLE QStringList xboxBackendValues() const;
     Q_INVOKABLE QStringList hideMethodValues() const;
 
     // type: ds4 | dualsense | none | hidden
@@ -140,6 +144,7 @@ private:
     QString m_emulationType;
     QString m_ds4Backend;
     QString m_dualsenseBackend;
+    QString m_xboxBackend;
     QString m_hideMethod;
     QString m_ds4Name;
     QString m_dualsenseName;

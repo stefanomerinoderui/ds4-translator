@@ -9,7 +9,9 @@ section 8 records where each step of the plan stands.
 Statements about kernel behavior that have not been checked against real
 hardware or the current kernel source are marked **(verify)**. What was
 checked in a virtual machine, against the real `hid-playstation`, is said
-so; nothing has run on a physical controller yet.
+so. The module has since run on a physical DualShock 4 too, over USB and
+Bluetooth with the `driver` hide method; see "Not yet validated" in
+section 8 for what that covered.
 
 ## 1. Why consider a kernel module
 
@@ -61,8 +63,58 @@ vendor-class Xbox descriptors. The rest of this document covers option A.
 A slice of option B was built afterwards as the `kernel` emulation backend
 (section 8, step 7): the module creates a DualShock 4 or DualSense of its own
 and translates into it. The translation is small (a repack of one 64-byte
-report, no remapping), which is what made it reasonable; Xbox types and
-everything the daemon does around the pad stay in user space.
+report, no remapping), which is what made it reasonable; everything the daemon
+does around the pad stays in user space. The Xbox types stayed there too at
+first; the next subsection is why they moved.
+
+### Xbox pads in the kernel
+
+The Xbox types are vendor-class USB devices that `xpad` binds, not HID
+devices, so only a USB gadget can present them: the daemon's `functionfs`
+backend, or the module's `kernel-usb` gadget. On `functionfs` every report
+crosses user space twice: the daemon reads the pad, builds the Xbox report
+(with the module's own builders, `ds4t_build_xbox360()` and
+`ds4t_build_gip()`, compiled into the daemon too) and writes it to the
+gadget's IN endpoint, and `xpad`'s rumble comes back through the daemon's
+endpoint thread before it is written to the pad. On `kernel-usb` all of that
+happens in `ds4t-vcore.c`, as for the Sony types.
+
+What that gains:
+
+- **Lifetime.** The gadget lives exactly as long as the control fd. A killed
+  daemon leaves nothing behind; on `functionfs` it leaves a configfs gadget
+  and its mount, which the next start must tear down and which can hold the
+  UDC meanwhile.
+- **One path for every type.** The Xbox types no longer need special cases
+  in backend selection, and they follow the physical pad through a
+  Bluetooth/USB switch (`DS4T_IOC_CTL_LINK_VIRTUAL`) as the Sony types do.
+- **Output pacing.** `xpad`'s rumble goes through the core's paced, tested
+  path to the pad (25 ms over Bluetooth) instead of the daemon's relay.
+- **Fewer crossings.** No daemon wakeup between the pad's report and the
+  host's, so less jitter when the machine is busy: under load its p99 delay
+  stayed at 130 µs where `functionfs` reached 560 µs (see below).
+
+What it does not gain:
+
+- **Game compatibility.** `functionfs` already enumerates as a real USB
+  device, so unlike the DS4 (whose version Wine reads), no known game fails
+  on Xbox emulation today.
+- **Latency.** Translation costs microseconds, and the host polls the pad's
+  endpoint every 4 ms; the difference is below what a game can see.
+- **Code.** The `functionfs` Xbox path stays, as the fallback and for every
+  hide method but `driver`.
+
+So the gain is robustness and consistency. The Xbox 360 went first because
+its wire format is the simplest: a fixed 20-byte report, rumble in one packet,
+no Guide event or sequence counters, so it proved the vendor-class gadget on
+its own. The GIP pads (One S, Series X|S) followed. Their input report carries
+a sequence number, and Guide is not in it: it is a packet of its own (GIP
+command 0x07, with a second counter), sent only when it changes. A press and
+release in quick succession must both reach `xpad`, so the gadget queues
+these event packets ahead of the input report, which a newer one may replace
+while it waits. The counters and the last Guide state live in the core under
+the input lock that already orders delivery. The fewer crossings do cut
+jitter under load, by a few hundred microseconds at the tail (section 8).
 
 ## 3. Option A design: `hid-ds4-translator`
 
@@ -441,6 +493,34 @@ access, by design. This is already true of the `unlink` method.
      pinned while in use, a busy UDC, and 100 create/destroy cycles, half of
      them killed mid-enumeration. `test-hotswap.sh` runs the daemon's
      Bluetooth/USB switch on it too.
+   - **The Xbox pads on `kernel-usb`** (`ds4-ctl set-backend xbox kernel-usb`,
+     then `set-type xbox360`, `xboxone` or `xboxseries`; falls back to
+     `functionfs`). The Xbox 360 is done in the VM and confirmed with a
+     physical DS4: games detect the pad, rumble works; see
+     [Xbox pads in the kernel](#xbox-pads-in-the-kernel). A third virtual
+     type (`DS4T_VIRTUAL_XBOX360`, refused without `DS4T_VIRTUAL_F_USB`;
+     added without an ABI bump, since an older module refuses it with
+     `-EINVAL` and the daemon falls back). The gadget presents a vendor-class
+     device as `functionfs` does (`045e:028e`, `bcdDevice` 0x0114, interface
+     `ff/5d/01`, 32-byte endpoints) and answers `xpad`'s vendor request at
+     probe with zeros. `ds4t_build_xbox360()` and
+     `ds4t_parse_xbox360_output()` are held byte for byte to the daemon's
+     translation by the unit tests. `tests/kernel/test-xbox.sh` uses the real
+     `xpad` as the oracle: the identity, input on evdev (Bluetooth, USB and
+     injected), rumble to the pad, `xpad`'s LED packet ignored, a bare-HID
+     Xbox refused, the pad unplugged, the owner SIGKILLed under evdev readers,
+     50 create/destroy cycles half killed mid-probe, and the real daemon
+     switching `kernel-usb` and `functionfs` back and forth. The One S and
+     Series X|S (`DS4T_VIRTUAL_XBOXONE`, `_XBOXSERIES`, the same rules) are
+     done in the VM: interface `ff/47/d0` with the device class left at 0,
+     64-byte endpoints, `045e:02ea`/0x0408 and `045e:0b12`/0x0508 as
+     `functionfs` has them. `ds4t_build_gip()`, `ds4t_build_gip_guide()` and
+     `ds4t_parse_gip_output()` are held to the daemon's builders by the unit
+     tests. The suite runs the identity, input, rumble (GIP's 0-127 doubled)
+     and the bare-HID refusal for both, the touchpad click as View on the One
+     S and Share on the Series, five PS presses injected back to back arriving
+     as five Guide presses and releases, the daemon switching to
+     `xboxseries`, and the fault-injection suite on the Series pad.
 8. **Remove** the workarounds in section 4 only after the module has run as
    the default for a release, keeping `unbind` as the fallback.
 
@@ -464,35 +544,79 @@ access, by design. This is already true of the `unlink` method.
   overwritten by the module's next output report, which it builds from the
   game's own rumble and LED state.
 
-- **Real hardware.** Nothing has run on a physical pad: USB, Bluetooth over
-  `bluetoothd`'s `uhid` session (probe timing, the calibration read, output
-  report pacing), and unplugging or dropping the link under load.
+- **The Xbox pads on `kernel-usb` in games.** The Xbox 360 was tested with a
+  physical DS4 on 2026-11-30: games detect the pad and take its input, and
+  rumble works in Rocket League. The Series X|S has run on a physical DS4
+  for the measurement below, with `xpad` taking its reports; the One S has
+  only met `xpad`, in the VM. Not yet recorded: the One S and Series X|S in
+  games, the pad on Bluetooth against USB, and Steam Input.
+- **Delay and jitter, `functionfs` against `kernel-usb`.** Measured on
+  2026-12-01 with `tests/perf/usbmon-latency.py`: a physical DS4 on USB, the
+  Series X|S emulated on `dummy_hcd`, usbmon capturing both buses for 30 s
+  (7500 reports each), idle and with `yes` running on every CPU. The delay is
+  from the physical pad's report completing to the emulated one's, in
+  microseconds:
+
+  | Backend      | Load | Mean | Stdev | p99 | Max  |
+  |--------------|------|------|-------|-----|------|
+  | `functionfs` | idle | 98   | 57    | 181 | 2354 |
+  | `functionfs` | busy | 97   | 136   | 559 | 3133 |
+  | `kernel-usb` | idle | 70   | 62    | 131 | 2320 |
+  | `kernel-usb` | busy | 67   | 41    | 129 | 1258 |
+
+  Every physical report reaches the host on both backends, one every 4 ms.
+  `kernel-usb` is about 30 µs faster, and under load its spread does not
+  grow: p99 stays at 130 µs where `functionfs` goes from 181 to 559, and its
+  worst case halves. All of it is well under the 4 ms report interval, so a
+  game sees the same input either way; the gain is the tail, which is what
+  a busy machine hits. One run each, on one machine (CachyOS, 7.3 kernel).
+- **Real hardware.** The module is in daily use on a physical DualShock 4
+  with the `driver` hide method, over Bluetooth (`bluetoothd`'s `uhid`
+  session) and USB. That covers probe, the calibration read, output pacing,
+  the games above, and a real Bluetooth-to-USB switch through the module.
+  Rumble and LED to a pad on USB were dropped until 2026-12-01: the module
+  built the output report in a stack buffer, which usbhid hands to the host
+  controller for DMA, and the USB core refuses stack memory ("transfer
+  buffer is on stack", a WARN, the report lost). Bluetooth was unaffected
+  (`uhid` copies the report), and so was every VM suite, since all their
+  pads are `uhid` and `dummy_hcd` does no DMA; only a real pad on a real
+  host controller shows it. The buffer now lives in the virtual pad.
+  Not yet seen: dropping the link under load. Once, after hours idle on
+  Bluetooth, plugging the cable did not switch to USB, because the PC never
+  enumerated the pad on USB at all (no USB event in the kernel log). That
+  happens below the module, so it is not counted against it.
 - **A debug kernel.** The host kernel has no KASAN or lockdep; the slab
   debugging above covers memory errors, not lock ordering. `make
-  kernel-test-debug KERNEL_SRC=<linux tree>` builds one from
+  kernel-test-debug KERNEL_SRC=<linux tree>` (or `KERNEL_SRC=` in a local
+  `.env`, see `.env.example`) builds one from
   `tests/kernel/debug.config` (KASAN, lockdep, atomic-sleep and object
   debugging, UBSAN, kmemleak, failslab) and runs every suite on it, plus
   `test-faults.sh`: each allocation of the create ioctl failed in turn, for
-  both frontends, then a kmemleak scan. Run on 6.18, one VM boot per suite:
-  every suite passes, every injected failure unwinds, nothing leaks. It found
+  every frontend (HID, USB, and the Xbox 360 and Series X|S gadgets), then a
+  kmemleak scan. Run on 6.18 and 7.4-rc5, one VM boot per suite, the Xbox
+  suite included: every suite passes, every injected failure unwinds, nothing
+  leaks. A type change on a USB backend can take over 10 s to probe there;
+  `virtual-check --observe` waits as long as the test asks. It found
   two upstream bugs, neither in this module, that the suites now step around:
   `hid_add_device()` ignores a failed `dev_set_name()` and oopses on the NULL
   name (failslab is kept off that call), and `hid-playstation`'s DualSense
   output worker reports the headset jack under its own lock, the reverse of
   its rumble path's order (lockdep; reported as KNOWN, and lockdep is off for
   the rest of that suite's boot).
-- **Making `driver` the default.** It stays opt-in until the two points
-  above are settled; flipping a default is a decision for the maintainer,
-  not something this work can justify with a fake pad.
+- **Making `driver` the default.** It stays opt-in. With real-hardware use
+  and the debug kernel behind it, flipping the default is now a decision for
+  the maintainer rather than an open technical question.
 - **Bluetooth to USB upgrade.** The daemon's hot-swap for this method does
   not unbind anything: the module claims both interfaces of a pad and
   hid-playstation's duplicate-MAC refusal never comes into play, so the daemon
   just drops the Bluetooth connection and opens the USB node once the module
-  has created it (`main.cpp`, next to the HID-BPF upgrade). Only the node
-  lookup is tested (`test_driver_transport.cpp`); the VM cannot exercise the
-  switch itself, because the daemon deliberately ignores USB-bus `uhid`
-  devices, which is all a fake can be. Unplugging the cable falls back to
-  Bluetooth through the ordinary reconnect.
+  has created it (`main.cpp`, next to the HID-BPF upgrade). The node lookup
+  is unit tested (`test_driver_transport.cpp`), and `test-hotswap.sh` runs
+  the switch itself in the VM with two fake pads sharing one MAC
+  (`DS4_TEST_UHID_USB_IS_PHYSICAL` lets the USB one count as real), on the
+  `kernel`, `functionfs` and `kernel-usb` backends, with and without a type
+  change while on USB. It has also worked on a physical pad. Unplugging the
+  cable falls back to Bluetooth through the ordinary reconnect.
 
 ## 9. Packaging as a separate package
 

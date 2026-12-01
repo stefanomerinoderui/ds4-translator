@@ -22,7 +22,7 @@ if wanted binder; then
     "$HERE/test-binder.sh" "$KO" "$BUILD/fake-pad" "$BUILD/pad-client" "$BUILD/transport-check" \
         "$DAEMON" "$DS4CTL" || rc=1
 fi
-for suite in virtual hotswap gadget faults; do
+for suite in virtual hotswap gadget xbox faults; do
     # faults needs a debug kernel (it skips itself otherwise) and fails
     # allocations, so it comes last.
     wanted "$suite" || continue

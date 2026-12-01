@@ -2087,12 +2087,15 @@ static const char* backend_type_config_str(BackendType backend) {
 // DS4 detection in some Wine/Proton titles), while functionfs does and is
 // what actually fixed that; DualSense never showed the issue on either.
 // Defaults reflect that: ds4->functionfs, dualsense->uhid.
+// The Xbox types share one setting, backend_xbox=. They are vendor-class USB
+// devices, so only the two USB-device backends can present them.
 static BackendType read_backend_config(ControllerType type, BackendType default_backend) {
     std::ifstream f(ds4paths::config_path());
     if (!f.is_open()) {
         return default_backend;
     }
-    std::string key = (type == TYPE_DS4) ? "backend_ds4=" : "backend_dualsense=";
+    const bool xbox = controller_type_is_xbox(type);
+    std::string key = xbox ? "backend_xbox=" : (type == TYPE_DS4) ? "backend_ds4=" : "backend_dualsense=";
     std::string line;
     while (std::getline(f, line)) {
         if (line.rfind(key, 0) == 0) {
@@ -2102,12 +2105,14 @@ static BackendType read_backend_config(ControllerType type, BackendType default_
             }
             if (val == "functionfs") {
                 return BACKEND_FUNCTIONFS;
+            } else if (val == "kernel-usb") {
+                return BACKEND_KERNEL_USB;
+            } else if (xbox) {
+                break;
             } else if (val == "uhid") {
                 return BACKEND_UHID;
             } else if (val == "kernel") {
                 return BACKEND_KERNEL;
-            } else if (val == "kernel-usb") {
-                return BACKEND_KERNEL_USB;
             }
         }
     }
@@ -2146,15 +2151,17 @@ static std::string read_name_config(ControllerType type) {
 BackendType backend_type = BACKEND_UHID;
 BackendType backend_for_ds4 = BACKEND_FUNCTIONFS;
 BackendType backend_for_dualsense = BACKEND_UHID;
+// One setting for the three Xbox types (functionfs or kernel-usb).
+BackendType backend_for_xbox = BACKEND_FUNCTIONFS;
 // Custom name overrides for the reported controller name, empty = use each
 // backend's own hardcoded default. Independent per type, same as the
 // backend_for_* pair above.
 std::string g_name_ds4;
 std::string g_name_dualsense;
-// Xbox 360 is a vendor-class USB device (bound by xpad, not HID), which uhid
-// cannot express -- it only exists as a functionfs gadget.
+// The Xbox types are vendor-class USB devices (bound by xpad, not HID), which
+// uhid cannot express -- they exist as a functionfs or kernel-usb gadget.
 static BackendType backend_for_type(ControllerType type) {
-    if (controller_type_is_xbox(type)) return BACKEND_FUNCTIONFS;
+    if (controller_type_is_xbox(type)) return backend_for_xbox;
     switch (type) {
         case TYPE_DUALSENSE: return backend_for_dualsense;
         default: return backend_for_ds4;
@@ -2230,6 +2237,8 @@ static void write_config(ControllerType type, BackendType ds4_backend, BackendTy
     f << "type=" << controller_type_config_str(type) << "\n";
     f << "backend_ds4=" << backend_type_config_str(ds4_backend) << "\n";
     f << "backend_dualsense=" << backend_type_config_str(dualsense_backend) << "\n";
+    // From the live global, like hide_method below: no call site changes.
+    f << "backend_xbox=" << backend_type_config_str(backend_for_xbox) << "\n";
     // Reads the live global rather than taking a parameter, so every
     // existing write_config() call site (type/backend changes) keeps
     // persisting whatever hide method is currently active without
@@ -2346,19 +2355,27 @@ static bool create_kernel_virtual(ControllerType type, const std::string& custom
         return false;
     }
     const bool dualsense = (type == TYPE_DUALSENSE);
+    const bool xbox = controller_type_is_xbox(type);
+    const DriverVirtualType vtype = type == TYPE_XBOX360      ? DriverVirtualType::Xbox360
+                                  : type == TYPE_XBOXONE      ? DriverVirtualType::XboxOne
+                                  : type == TYPE_XBOXSERIES   ? DriverVirtualType::XboxSeries
+                                  : dualsense                 ? DriverVirtualType::DualSense
+                                                              : DriverVirtualType::Ds4;
     std::string name = custom_name;
-    if (name.empty() && usb) {
+    if (xbox) {
+        name.clear(); // xpad names it from its own table; the module sends Microsoft's strings
+    } else if (name.empty() && usb) {
         name = dualsense ? "DualSense Wireless Controller" : "Wireless Controller";
     } else if (name.empty()) {
         name = dualsense ? "Sony Interactive Entertainment DualSense Wireless Controller"
                          : "Sony Computer Entertainment Wireless Controller";
     }
-    if (!driver_transport_create_virtual(g_driver_control_fd, dualsense, usb, name, g_virtual_mac_str,
+    if (!driver_transport_create_virtual(g_driver_control_fd, vtype, usb, name, g_virtual_mac_str,
                                          g_phy_hid_id)) {
         return false;
     }
-    std::cout << (usb ? "Virtual USB Controller created by the kernel module (USB gadget)."
-                      : "Virtual USB Controller created by the kernel module.") << std::endl;
+    std::cout << "Virtual " << (xbox ? controller_type_name(type) : "USB") << " Controller created by the kernel module"
+              << (usb ? " (USB gadget)." : ".") << std::endl;
     g_kernel_vdev = true;
     g_vdev_exists = true;
     return true;
@@ -2375,7 +2392,10 @@ static bool create_virtual_device_backend(ControllerType type) {
     select_virtual_mac(type);
     functionfs_set_mac(g_virtual_mac_le, g_virtual_mac_str.c_str());
 
-    if (controller_type_is_xbox(type)) backend_type = BACKEND_FUNCTIONFS;
+    // The Xbox pads are USB devices only: functionfs or kernel-usb.
+    if (controller_type_is_xbox(type) && backend_type != BACKEND_KERNEL_USB) {
+        backend_type = BACKEND_FUNCTIONFS;
+    }
 
     if (backend_type == BACKEND_KERNEL_USB) {
         if (create_kernel_virtual(type, custom_name, true)) {
@@ -2524,10 +2544,11 @@ static void drain_stale_reports(int fd) {
 // Guide (PS) is a separate "virtual key" packet on GIP, sent only when it
 // changes. It goes through the event queue because a press and release in
 // quick succession must both arrive, which the newest-wins input mailbox
-// cannot guarantee. Option byte 0x20 (internal, no ack requested): xpad only
-// acks the 0x30 variant, and nothing here would handle the ack.
+// cannot guarantee. The packet asks for no ack: xpad only acks the 0x30
+// variant, and nothing here would handle the ack.
 static void send_gip_guide_event(bool pressed) {
-    const uint8_t packet[6] = { 0x07, 0x20, g_gip_key_seq, 0x02, (uint8_t)(pressed ? 0x01 : 0x00), 0x5b };
+    uint8_t packet[DS4T_GIP_GUIDE_SIZE];
+    ds4t_build_gip_guide(pressed, g_gip_key_seq, packet);
     if (functionfs_send_event_packet(&virtual_functionfs, packet, sizeof(packet))) {
         g_gip_key_seq++;
         g_gip_guide_down = pressed;
@@ -2564,18 +2585,19 @@ static void emit_input_report(ControllerType type, const struct ds4t_input& in, 
         return;
     }
 
+    // The Xbox reports are the kernel module's own builders
+    // (kernel/ds4t-translate.c), so FunctionFS and kernel-usb send the same.
     if (type == TYPE_XBOX360) {
-        uint8_t report[XBOX360_REPORT_SIZE];
-        build_xbox360_report(input_common(in), report);
+        uint8_t report[DS4T_XBOX360_REPORT_SIZE];
+        ds4t_build_xbox360(&in, report);
         functionfs_send_input_report(&virtual_functionfs, report, sizeof(report));
         return;
     }
     if (controller_type_is_gip(type)) {
-        const struct dualshock4_input_report_common common = input_common(in);
-        const bool guide = (common.buttons[2] & 0x01) != 0;
+        const bool guide = ds4t_input_guide(&in);
         if (guide != g_gip_guide_down) send_gip_guide_event(guide);
-        uint8_t report[FFS_PACKET_MAX];
-        const size_t size = build_gip_input_report(common, type == TYPE_XBOXSERIES, g_gip_input_seq++, report);
+        uint8_t report[DS4T_GIP_SERIES_REPORT_SIZE];
+        const size_t size = ds4t_build_gip(&in, type == TYPE_XBOXSERIES, g_gip_input_seq++, report);
         functionfs_send_input_report(&virtual_functionfs, report, size);
         return;
     }
@@ -2746,7 +2768,7 @@ int main(int argc, char* argv[]) {
             std::cout << "Options:" << std::endl;
             std::cout << "  -t, --type <ds4|dualsense|xbox360|xboxone|xboxseries|none|hidden>   Target virtual controller type (default: ds4)" << std::endl;
             std::cout << "  -h, --help                  Show this help message" << std::endl;
-            std::cout << "Backend (uhid/functionfs/kernel) is config/set-backend only -- see 'ds4-ctl set-backend' (the Xbox types are always functionfs)." << std::endl;
+            std::cout << "Backend (uhid/functionfs/kernel/kernel-usb) is config/set-backend only -- see 'ds4-ctl set-backend' (the Xbox types: functionfs or kernel-usb)." << std::endl;
             std::cout << "Hide method (legacy/unbind/unlink/driver) is config/set-hide-method only -- see 'ds4-ctl set-hide-method'." << std::endl;
             return 0;
         }
@@ -2758,6 +2780,7 @@ int main(int argc, char* argv[]) {
 
     backend_for_ds4 = read_backend_config(TYPE_DS4, BACKEND_FUNCTIONFS);
     backend_for_dualsense = read_backend_config(TYPE_DUALSENSE, BACKEND_UHID);
+    backend_for_xbox = read_backend_config(TYPE_XBOX360, BACKEND_FUNCTIONFS);
     backend_type = backend_for_type(target_type);
     std::cout << "Using " << backend_type_name(backend_type) << " backend." << std::endl;
 
@@ -3685,6 +3708,7 @@ int main(int argc, char* argv[]) {
                         response += "Active Backend: " + std::string(backend_type_name(backend_type)) + "\n";
                         response += "DS4 Backend: " + std::string(backend_type_name(backend_for_ds4)) + "\n";
                         response += "DualSense Backend: " + std::string(backend_type_name(backend_for_dualsense)) + "\n";
+                        response += "Xbox Backend: " + std::string(backend_type_name(backend_for_xbox)) + "\n";
                         response += "DS4 Name: " + (g_name_ds4.empty() ?
                             "Sony Computer Entertainment Wireless Controller (default)" : g_name_ds4) + "\n";
                         response += "DualSense Name: " + (g_name_dualsense.empty() ?
@@ -3813,8 +3837,8 @@ int main(int argc, char* argv[]) {
                             pending_type_change = want;
                             type_change_requested = true;
                             // Switching type auto-applies that type's own configured
-                            // backend (ds4/dualsense each have an independent one --
-                            // see set-backend below; the Xbox types are always functionfs).
+                            // backend (ds4, dualsense and the Xbox types each have an
+                            // independent one -- see set-backend below).
                             pending_backend_change = backend_for_type(want);
                             backend_change_requested = true;
                             write_config(want, backend_for_ds4, backend_for_dualsense, g_name_ds4, g_name_dualsense);
@@ -3882,6 +3906,23 @@ int main(int argc, char* argv[]) {
                             }
                         } else {
                             response = "DualSense already set to use backend " + std::string(backend_type_name(want_backend));
+                        }
+                    } else if (cmd == "set-backend xbox functionfs" || cmd == "set-backend xbox kernel-usb") {
+                        const BackendType want_backend =
+                            (cmd == "set-backend xbox kernel-usb") ? BACKEND_KERNEL_USB : BACKEND_FUNCTIONFS;
+                        if (backend_for_xbox != want_backend) {
+                            backend_for_xbox = want_backend;
+                            write_config(target_type, backend_for_ds4, backend_for_dualsense, g_name_ds4, g_name_dualsense);
+                            if (controller_type_is_xbox(target_type)) {
+                                pending_backend_change = want_backend;
+                                backend_change_requested = true;
+                                response = "OK: Changing Xbox backend to " + std::string(backend_type_name(want_backend)) + "...";
+                            } else {
+                                response = "OK: Xbox backend set to " + std::string(backend_type_name(want_backend)) +
+                                           " (applies next time emulation type is switched to an Xbox type)";
+                            }
+                        } else {
+                            response = "Xbox already set to use backend " + std::string(backend_type_name(want_backend));
                         }
                     } else if (cmd.rfind("set-name ds4 ", 0) == 0 || cmd.rfind("set-name dualsense ", 0) == 0) {
                         bool is_ds4 = cmd.rfind("set-name ds4 ", 0) == 0;

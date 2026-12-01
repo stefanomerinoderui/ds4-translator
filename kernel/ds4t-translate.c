@@ -276,6 +276,182 @@ void ds4t_build_dualsense(const struct ds4t_input *in, u8 seq,
 	}
 }
 
+/* Xbox 360 input report (xpad's xpad360_process_packet). */
+#define X360_LEN		1	/* 0x14, the report's own length */
+#define X360_BUTTONS0		2	/* d-pad, Start, Back, L3, R3 */
+#define X360_BUTTONS1		3	/* LB, RB, Guide, A, B, X, Y */
+#define X360_TRIGGERS		4
+#define X360_STICKS		6	/* four little-endian s16 */
+
+/*
+ * An 8-bit stick axis, 128 centred, as the s16 an Xbox pad reports. The two
+ * halves are unequal (128 steps below the centre, 127 above), so each is
+ * scaled on its own and both full deflections reach the ends of the range:
+ * 0 -> -32768, 255 -> 32767. Only the inverted full left/up overflows.
+ */
+static u16 xbox_stick_axis(u8 value, bool invert)
+{
+	int offset = (int)value - 128;
+	int v = offset < 0 ? offset * 256 : offset * 32767 / 127;
+
+	if (invert)
+		v = -v;
+	if (v > 32767)
+		v = 32767;
+	return (u16)(s16)v;
+}
+
+/* The DS4 hat (0 up, clockwise, 8+ released) as up/down/left/right bits. */
+static u8 xbox_dpad_bits(u8 hat)
+{
+	static const u8 hat_to_dpad[8] = {
+		0x01, 0x01 | 0x08, 0x08, 0x02 | 0x08,
+		0x02, 0x02 | 0x04, 0x04, 0x01 | 0x04,
+	};
+
+	return hat < 8 ? hat_to_dpad[hat] : 0;
+}
+
+void ds4t_build_xbox360(const struct ds4t_input *in,
+			u8 out[DS4T_XBOX360_REPORT_SIZE])
+{
+	const u8 *c = in->common;
+	const u8 *b = c + C_BUTTONS;
+	u16 axes[4];
+	u8 b0, b1;
+	int i;
+
+	memset(out, 0, DS4T_XBOX360_REPORT_SIZE);
+	out[X360_LEN] = DS4T_XBOX360_REPORT_SIZE;
+
+	b0 = xbox_dpad_bits(b[0] & 0x0f);
+	if (b[1] & 0x20)
+		b0 |= 0x10;	/* Options: Start */
+	if (b[1] & 0x10)
+		b0 |= 0x20;	/* Share: Back */
+	if (b[2] & 0x02)
+		b0 |= 0x20;	/* touchpad click: Back */
+	if (b[1] & 0x40)
+		b0 |= 0x40;	/* L3 */
+	if (b[1] & 0x80)
+		b0 |= 0x80;	/* R3 */
+
+	b1 = 0;
+	if (b[1] & 0x01)
+		b1 |= 0x01;	/* L1: LB */
+	if (b[1] & 0x02)
+		b1 |= 0x02;	/* R1: RB */
+	if (b[2] & 0x01)
+		b1 |= 0x04;	/* PS: Guide */
+	if (b[0] & 0x20)
+		b1 |= 0x10;	/* Cross: A */
+	if (b[0] & 0x40)
+		b1 |= 0x20;	/* Circle: B */
+	if (b[0] & 0x10)
+		b1 |= 0x40;	/* Square: X */
+	if (b[0] & 0x80)
+		b1 |= 0x80;	/* Triangle: Y */
+	out[X360_BUTTONS0] = b0;
+	out[X360_BUTTONS1] = b1;
+	out[X360_TRIGGERS] = c[C_Z];
+	out[X360_TRIGGERS + 1] = c[C_RZ];
+
+	axes[0] = xbox_stick_axis(c[C_X], false);
+	axes[1] = xbox_stick_axis(c[C_Y], true);
+	axes[2] = xbox_stick_axis(c[C_RX], false);
+	axes[3] = xbox_stick_axis(c[C_RY], true);
+	for (i = 0; i < 4; i++) {
+		out[X360_STICKS + i * 2] = (u8)axes[i];
+		out[X360_STICKS + i * 2 + 1] = (u8)(axes[i] >> 8);
+	}
+}
+
+bool ds4t_input_guide(const struct ds4t_input *in)
+{
+	return in->common[C_BUTTONS + 2] & 0x01;
+}
+
+/* GIP input report (xpad's xpadone_process_packet). */
+#define GIP_CMD_INPUT		0x20
+#define GIP_CMD_VIRTUAL_KEY	0x07
+#define GIP_OPT_INTERNAL	0x20	/* no ack asked: xpad acks only 0x30 */
+#define GIP_SEQ			2
+#define GIP_LEN			3	/* payload length, after this header */
+#define GIP_BUTTONS0		4	/* Menu, View, A, B, X, Y */
+#define GIP_BUTTONS1		5	/* d-pad, LB, RB, L3, R3 */
+#define GIP_TRIGGERS		6	/* two little-endian u16, 0-1023 */
+#define GIP_STICKS		10	/* four little-endian s16 */
+/* xpad reads the Series pad's Share at (packet length - 26). */
+#define GIP_SERIES_SHARE	(DS4T_GIP_SERIES_REPORT_SIZE - 26)
+
+static void gip_put_le16(u8 *p, u16 v)
+{
+	p[0] = (u8)v;
+	p[1] = (u8)(v >> 8);
+}
+
+size_t ds4t_build_gip(const struct ds4t_input *in, bool series, u8 seq,
+		      u8 out[DS4T_GIP_SERIES_REPORT_SIZE])
+{
+	const size_t size = series ? DS4T_GIP_SERIES_REPORT_SIZE :
+				     DS4T_GIP_ONE_REPORT_SIZE;
+	const u8 *c = in->common;
+	const u8 *b = c + C_BUTTONS;
+	const bool touchpad = b[2] & 0x02;
+	u8 b0 = 0, b1;
+
+	memset(out, 0, size);
+	out[0] = GIP_CMD_INPUT;
+	out[GIP_SEQ] = seq;
+	out[GIP_LEN] = (u8)(size - 4);
+
+	if (b[1] & 0x20)
+		b0 |= 0x04;	/* Options: Menu */
+	if ((b[1] & 0x10) || (touchpad && !series))
+		b0 |= 0x08;	/* Share, or the One S's touchpad click: View */
+	if (b[0] & 0x20)
+		b0 |= 0x10;	/* Cross: A */
+	if (b[0] & 0x40)
+		b0 |= 0x20;	/* Circle: B */
+	if (b[0] & 0x10)
+		b0 |= 0x40;	/* Square: X */
+	if (b[0] & 0x80)
+		b0 |= 0x80;	/* Triangle: Y */
+
+	b1 = xbox_dpad_bits(b[0] & 0x0f);
+	if (b[1] & 0x01)
+		b1 |= 0x10;	/* L1: LB */
+	if (b[1] & 0x02)
+		b1 |= 0x20;	/* R1: RB */
+	if (b[1] & 0x40)
+		b1 |= 0x40;	/* L3 */
+	if (b[1] & 0x80)
+		b1 |= 0x80;	/* R3 */
+	out[GIP_BUTTONS0] = b0;
+	out[GIP_BUTTONS1] = b1;
+
+	gip_put_le16(out + GIP_TRIGGERS, (u16)(c[C_Z] * 1023 / 255));
+	gip_put_le16(out + GIP_TRIGGERS + 2, (u16)(c[C_RZ] * 1023 / 255));
+	gip_put_le16(out + GIP_STICKS, xbox_stick_axis(c[C_X], false));
+	gip_put_le16(out + GIP_STICKS + 2, xbox_stick_axis(c[C_Y], true));
+	gip_put_le16(out + GIP_STICKS + 4, xbox_stick_axis(c[C_RX], false));
+	gip_put_le16(out + GIP_STICKS + 6, xbox_stick_axis(c[C_RY], true));
+
+	if (series && touchpad)
+		out[GIP_SERIES_SHARE] |= 0x01;	/* touchpad click: Share */
+	return size;
+}
+
+void ds4t_build_gip_guide(bool pressed, u8 seq, u8 out[DS4T_GIP_GUIDE_SIZE])
+{
+	out[0] = GIP_CMD_VIRTUAL_KEY;
+	out[1] = GIP_OPT_INTERNAL;
+	out[2] = seq;
+	out[3] = 0x02;		/* payload length */
+	out[4] = pressed ? 1 : 0;
+	out[5] = 0x5b;		/* the key code: Guide */
+}
+
 void ds4t_decode_ds4_battery(u8 status0, int *percent,
 			     enum ds4t_battery_state *state)
 {
@@ -606,4 +782,37 @@ size_t ds4t_build_pad_output(bool bluetooth, const struct ds4t_output *state,
 	out[76] = (u8)(crc >> 16);
 	out[77] = (u8)(crc >> 24);
 	return DS4T_PAD_OUTPUT_MAX;
+}
+
+#define X360_OUT_RUMBLE_LEN	5	/* 00 08 00 <strong> <weak>, then padding */
+
+unsigned int ds4t_parse_xbox360_output(const u8 *data, size_t len,
+				       struct ds4t_output *out)
+{
+	if (len < X360_OUT_RUMBLE_LEN || data[0] != 0x00 || data[1] != 0x08)
+		return 0;
+	out->motor_left = data[3];
+	out->motor_right = data[4];
+	return DS4T_OUT_RUMBLE;
+}
+
+#define GIP_CMD_RUMBLE		0x09
+#define GIP_OUT_RUMBLE_LEN	10
+#define GIP_RUMBLE_STRONG	8
+#define GIP_RUMBLE_WEAK		9
+
+/* A GIP motor magnitude (0-127, more is clamped) as the DS4's 0-255. */
+static u8 gip_motor(u8 v)
+{
+	return v > 127 ? 255 : (u8)(v * 2);
+}
+
+unsigned int ds4t_parse_gip_output(const u8 *data, size_t len,
+				   struct ds4t_output *out)
+{
+	if (len < GIP_OUT_RUMBLE_LEN || data[0] != GIP_CMD_RUMBLE)
+		return 0;
+	out->motor_left = gip_motor(data[GIP_RUMBLE_STRONG]);
+	out->motor_right = gip_motor(data[GIP_RUMBLE_WEAK]);
+	return DS4T_OUT_RUMBLE;
 }

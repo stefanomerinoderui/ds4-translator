@@ -23,7 +23,8 @@ TEST(Validators, AcceptKnownValuesOnly) {
     EXPECT_FALSE(is_valid_type(""));
     EXPECT_FALSE(is_valid_type("DS4"));          // case-sensitive
     EXPECT_FALSE(is_valid_type("ds4 "));         // no trimming
-    EXPECT_FALSE(is_valid_controller("xbox360")); // set-backend/set-name only take ds4|dualsense
+    EXPECT_FALSE(is_valid_controller("xbox360")); // set-name only takes ds4|dualsense
+    EXPECT_FALSE(is_valid_controller("xbox"));    // xbox is set-backend's alone
     EXPECT_FALSE(is_valid_toggle("true"));
 }
 
@@ -76,6 +77,9 @@ TEST(Builders, ProduceExactWireCommands) {
     std::string err;
     EXPECT_EQ(build_set_type("ds4", &err), "set-type ds4");
     EXPECT_EQ(build_set_backend("dualsense", "functionfs", &err), "set-backend dualsense functionfs");
+    EXPECT_EQ(build_set_backend("ds4", "kernel-usb", &err), "set-backend ds4 kernel-usb");
+    EXPECT_EQ(build_set_backend("xbox", "kernel-usb", &err), "set-backend xbox kernel-usb");
+    EXPECT_EQ(build_set_backend("xbox", "functionfs", &err), "set-backend xbox functionfs");
     EXPECT_EQ(build_set_name("ds4", "Wireless Controller", &err), "set-name ds4 Wireless Controller");
     EXPECT_EQ(build_set_name("ds4", "--reset", &err), "set-name ds4 --reset");
     EXPECT_EQ(build_set_hide_method("unbind", &err), "set-hide-method unbind");
@@ -97,6 +101,14 @@ TEST(Builders, RejectInvalidArgumentsWithMessage) {
     err.clear();
     EXPECT_EQ(build_set_backend("xbox360", "uhid", &err), "");
     EXPECT_NE(err.find("Invalid controller type"), std::string::npos);
+
+    err.clear();
+    EXPECT_EQ(build_set_backend("xbox", "uhid", &err), ""); // no HID pad for xpad
+    EXPECT_NE(err.find("Invalid backend"), std::string::npos);
+    EXPECT_NE(err.find("functionfs kernel-usb"), std::string::npos);
+    err.clear();
+    EXPECT_EQ(build_set_backend("xbox", "kernel", &err), "");
+    EXPECT_NE(err.find("Invalid backend"), std::string::npos);
 
     err.clear();
     EXPECT_EQ(build_set_hide_method("hide", &err), "");

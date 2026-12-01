@@ -142,6 +142,83 @@ TEST(KernelTranslate, Regression_BuildersClampTheTouchCount) {
     }
 }
 
+// The Xbox reports, for the kernel-usb gadget and the daemon's FunctionFS one
+// alike. The daemon used to build them itself; the golden checksums are that
+// copy's output over the same matrix (every hat value, stick and trigger
+// extremes on seed 0), with full right/down scaled to 32767 since.
+namespace {
+
+std::vector<uint8_t> xbox_matrix_input(uint8_t seed, uint8_t hat, bool full_triggers) {
+    auto usb = usb_report(seed, 0);
+    usb[1 + 4] = uint8_t((usb[1 + 4] & 0xF0) | hat);
+    if (seed == 0) {
+        usb[1] = 0;
+        usb[2] = 255;
+        usb[3] = 255;
+        usb[4] = 0;
+        if (full_triggers) {
+            usb[1 + 7] = 255;
+            usb[1 + 8] = 255;
+        }
+    }
+    return usb;
+}
+
+} // namespace
+
+TEST(KernelTranslate, Xbox360MatchesGoldenOutput) {
+    std::vector<uint8_t> all;
+    for (uint8_t seed = 0; seed < 32; ++seed) {
+        for (uint8_t hat = 0; hat < 16; ++hat) {
+            const auto usb = xbox_matrix_input(seed, hat, false);
+            ds4t_input k;
+            ASSERT_EQ(0, ds4t_parse_input(usb.data(), usb.size(), &k));
+            uint8_t out[DS4T_XBOX360_REPORT_SIZE];
+            ds4t_build_xbox360(&k, out);
+            all.insert(all.end(), out, out + sizeof(out));
+        }
+    }
+    ASSERT_EQ(all.size(), 10240u);
+    EXPECT_EQ(ds4t_crc32(0, all.data(), all.size()), 0x356ca906u);
+}
+
+TEST(KernelTranslate, GipMatchesGoldenOutput) {
+    std::vector<uint8_t> all;
+    for (bool series : {false, true}) {
+        for (uint8_t seed = 0; seed < 32; ++seed) {
+            for (uint8_t hat = 0; hat < 16; ++hat) {
+                const auto usb = xbox_matrix_input(seed, hat, true);
+                ds4t_input k;
+                ASSERT_EQ(0, ds4t_parse_input(usb.data(), usb.size(), &k));
+                uint8_t out[DS4T_GIP_SERIES_REPORT_SIZE];
+                const size_t size = ds4t_build_gip(&k, series, uint8_t(seed * 16 + hat), out);
+                all.insert(all.end(), out, out + size);
+            }
+        }
+    }
+    ASSERT_EQ(all.size(), 33792u);
+    EXPECT_EQ(ds4t_crc32(0, all.data(), all.size()), 0x2c69965eu);
+}
+
+TEST(KernelTranslate, GipGuideIsTheVirtualKeyPacket) {
+    uint8_t out[DS4T_GIP_GUIDE_SIZE];
+    ds4t_build_gip_guide(true, 5, out);
+    const uint8_t pressed[] = {0x07, 0x20, 5, 0x02, 0x01, 0x5b};
+    EXPECT_EQ(0, std::memcmp(out, pressed, sizeof(pressed)));
+    ds4t_build_gip_guide(false, 6, out);
+    const uint8_t released[] = {0x07, 0x20, 6, 0x02, 0x00, 0x5b};
+    EXPECT_EQ(0, std::memcmp(out, released, sizeof(released)));
+
+    auto usb = usb_report(1, 0);
+    usb[1 + 6] = 0x01; // PS
+    ds4t_input k;
+    ASSERT_EQ(0, ds4t_parse_input(usb.data(), usb.size(), &k));
+    EXPECT_TRUE(ds4t_input_guide(&k));
+    usb[1 + 6] = 0x02; // touchpad click only
+    ASSERT_EQ(0, ds4t_parse_input(usb.data(), usb.size(), &k));
+    EXPECT_FALSE(ds4t_input_guide(&k));
+}
+
 TEST(KernelTranslate, CalibrationCrcIsChecked) {
     std::vector<uint8_t> bt(41);
     bt[0] = 0x05;

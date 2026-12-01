@@ -45,15 +45,26 @@ struct ds4t_vfront_ops {
 	 * ds4t_vcore_*() call may be in flight from this frontend.
 	 */
 	void (*stop)(struct ds4t_virtual *v);
-	/* Atomic, v->input_lock held: hand one input report to the host. */
+	/*
+	 * Atomic, v->input_lock held: hand one input report to the host. Only
+	 * the newest one counts: one not sent yet may be replaced.
+	 */
 	void (*input)(struct ds4t_virtual *v, u8 *report, size_t len);
+	/*
+	 * Atomic, v->input_lock held; the GIP pads only, so only the USB
+	 * gadget has it. One packet that must reach the host, never replaced:
+	 * it goes ahead of any input report still waiting. Returns false when
+	 * it was not taken (the host has not configured the device, or is not
+	 * reading fast enough).
+	 */
+	bool (*event)(struct ds4t_virtual *v, const u8 *packet, size_t len);
 	struct module *owner;
 };
 
 struct ds4t_virtual {
 	const struct ds4t_vfront_ops *ops;
 	void *front;		/* the frontend's own state */
-	u32 type;		/* DS4T_VIRTUAL_DS4 or _DUALSENSE */
+	u32 type;		/* DS4T_VIRTUAL_* */
 	u8 mac_le[6];		/* the pad's address, byte-reversed as on the wire */
 
 	/* Set once ops->start() has returned; input is dropped before. */
@@ -66,7 +77,9 @@ struct ds4t_virtual {
 	 * host never wait behind it. Lock order: input_lock, then lock.
 	 */
 	spinlock_t input_lock;
-	u8 seq;			/* DualSense report counter; input_lock */
+	u8 seq;			/* DualSense/GIP report counter; input_lock */
+	u8 gip_key_seq;		/* GIP Guide packet counter; input_lock */
+	bool gip_guide;		/* Guide last sent as pressed; input_lock */
 	u8 inbuf[DS4T_VIRT_REPORT_SIZE];	/* input_lock */
 
 	spinlock_t lock;	/* everything below */
@@ -83,7 +96,28 @@ struct ds4t_virtual {
 	unsigned long last_sent;
 	struct delayed_work output_work;
 	struct work_struct fcache_work;
+	/*
+	 * The report output_work sends, which only it touches. Not on the
+	 * stack: usbhid hands it to the host controller for DMA, which
+	 * refuses stack memory (a WARN, and the report is dropped; uhid,
+	 * every pad in the VM tests, copies it instead). Aligned so it
+	 * shares no cache line with the fields above.
+	 */
+	u8 pad_out[DS4T_PAD_OUTPUT_MAX] __aligned(ARCH_DMA_MINALIGN);
 };
+
+/* The Xbox pads: vendor-class USB devices that xpad binds, not HID. */
+static inline bool ds4t_virtual_type_is_xbox(u32 type)
+{
+	return type == DS4T_VIRTUAL_XBOX360 || type == DS4T_VIRTUAL_XBOXONE ||
+	       type == DS4T_VIRTUAL_XBOXSERIES;
+}
+
+/* The Xbox One S and Series X|S, which speak GIP. */
+static inline bool ds4t_virtual_type_is_gip(u32 type)
+{
+	return type == DS4T_VIRTUAL_XBOXONE || type == DS4T_VIRTUAL_XBOXSERIES;
+}
 
 /* For frontends; all safe in atomic context unless noted. */
 

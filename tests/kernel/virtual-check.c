@@ -5,10 +5,11 @@
 // reports what hid-playstation made of it, as facts on stdout for the test
 // script to check.
 //
-//   virtual-check --type 1|2 --mac XX:.. [--pad-mac XX:..] [--inject]
+//   virtual-check --type 1..5 --mac XX:.. [--pad-mac XX:..] [--inject]
+//                 [--touchpad-click] [--guide N]
 //                 [--rumble] [--hidraw-rumble usb|bt] [--features ID,..]
 //                 [--usb] [--fail-nth N] [--stress SECONDS] [--hold SECONDS]
-//   virtual-check --observe --name NAME [--hold SECONDS] [--watch]
+//   virtual-check --observe --name NAME [--hold SECONDS] [--watch] [--rumble]
 //
 // With --observe it touches nothing: it only reads the state of the gamepad
 // called NAME (a virtual pad someone else made, such as the daemon). With
@@ -20,7 +21,13 @@
 // --features reads each feature report (hex IDs) from the virtual pad's hidraw
 // node, the way a game's pad library does, and prints what came back.
 // --usb makes it a USB gadget (the kernel-usb backend; ds4t-gadget loaded, a
-// free UDC): usbhid then names the gamepad "<manufacturer> <product>".
+// free UDC): usbhid then names the gamepad "<manufacturer> <product>". Types
+// 3 to 5, the Xbox 360, One S and Series X|S pads, need --usb (the module
+// refuses them otherwise) and are found by the name xpad gives them.
+// --touchpad-click adds the touchpad click to the injected report (the Xbox
+// pads' View or Share). --guide N then presses and releases PS N times, back
+// to back, and prints how many Guide (BTN_MODE) presses and releases evdev
+// saw: on the GIP pads each one is a packet of its own that must not be lost.
 // --fail-nth makes the Nth fault-injection point the create ioctl reaches fail
 // (failslab, a debug kernel's /proc/thread-self/fail-nth), and prints how many
 // were left: 0 means the failure was injected.
@@ -52,6 +59,16 @@
 #include "../../include/uapi/ds4t.h"
 
 #define DEVICE_NAME "ds4t virtual test pad"
+// xpad names the Xbox pads from its own table.
+static const char *xbox_name(int type)
+{
+	switch (type) {
+	case DS4T_VIRTUAL_XBOX360: return "Microsoft X-Box 360 pad";
+	case DS4T_VIRTUAL_XBOXONE: return "Microsoft X-Box One S pad";
+	case DS4T_VIRTUAL_XBOXSERIES: return "Microsoft Xbox Series S|X Controller";
+	default: return NULL;
+	}
+}
 
 static const char *g_event_name = DEVICE_NAME;
 #define TEST_BIT(bit, arr) ((arr)[(bit) / 8] & (1 << ((bit) % 8)))
@@ -105,10 +122,11 @@ static int hid_id_by_mac(const char *mac, char *out, size_t size)
 	return found;
 }
 
-// The event node of the virtual pad's gamepad, found by its device name.
-static int open_event_node(char *path, size_t size)
+// The event node of the virtual pad's gamepad, found by its device name,
+// waiting up to `seconds` for it to appear.
+static int open_event_node(char *path, size_t size, int seconds)
 {
-	for (int attempt = 0; attempt < 100; attempt++) {
+	for (int attempt = 0; attempt < seconds * 10; attempt++) {
 		for (int n = 0; n < 64; n++) {
 			char name[128] = "";
 			int fd;
@@ -146,7 +164,39 @@ static void print_state(int fd, const char *tag)
 	       abs_value(fd, ABS_RY), abs_value(fd, ABS_Z), abs_value(fd, ABS_RZ),
 	       abs_value(fd, ABS_HAT0X), abs_value(fd, ABS_HAT0Y),
 	       TEST_BIT(BTN_SOUTH, keys) ? 1 : 0);
+	printf("keys select=%d mode=%d record=%d\n", TEST_BIT(BTN_SELECT, keys) ? 1 : 0,
+	       TEST_BIT(BTN_MODE, keys) ? 1 : 0, TEST_BIT(KEY_RECORD, keys) ? 1 : 0);
 	fflush(stdout);
+}
+
+// Presses and releases PS n times through DS4T_IOC_CTL_INJECT as fast as the
+// ioctl goes, then counts the BTN_MODE events evdev delivered within a second.
+static int guide_burst(int ctl, int ev, const struct ds4t_feature *base, int n)
+{
+	struct ds4t_feature report = *base;
+	struct input_event e;
+	int presses = 0, releases = 0;
+
+	while (read(ev, &e, sizeof(e)) == sizeof(e))
+		;	// what came before
+	for (int i = 0; i < 2 * n; i++) {
+		report.data[7] = (unsigned char)((base->data[7] & ~0x01) | (i % 2 ? 0 : 0x01));
+		if (ioctl(ctl, DS4T_IOC_CTL_INJECT, &report))
+			return -1;
+	}
+	for (int t = 0; t < 10; t++) {
+		struct pollfd p = { .fd = ev, .events = POLLIN };
+
+		if (poll(&p, 1, 100) <= 0)
+			continue;
+		while (read(ev, &e, sizeof(e)) == sizeof(e)) {
+			if (e.type == EV_KEY && e.code == BTN_MODE)
+				e.value ? presses++ : releases++;
+		}
+	}
+	printf("guide presses=%d releases=%d\n", presses, releases);
+	fflush(stdout);
+	return 0;
 }
 
 // Prints each ABS_X event for `seconds`, starting with the current value.
@@ -388,7 +438,7 @@ int main(int argc, char **argv)
 	struct ds4t_virtual_cfg cfg;
 	struct ds4t_mac ignore;
 	const char *mac = NULL, *pad_mac = NULL;
-	int type = 0, inject = 0, do_rumble = 0, observe = 0, watch = 0, hold = 3, fd, ev;
+	int type = 0, inject = 0, touchpad_click = 0, guide = 0, do_rumble = 0, observe = 0, watch = 0, hold = 3, fd, ev;
 	const char *hidraw_layout = NULL;
 	const char *features = NULL;
 	char usb_name[160];
@@ -423,6 +473,10 @@ int main(int argc, char **argv)
 			observe = 1;
 		else if (!strcmp(argv[i], "--inject"))
 			inject = 1;
+		else if (!strcmp(argv[i], "--touchpad-click"))
+			touchpad_click = 1;
+		else if (!strcmp(argv[i], "--guide") && i + 1 < argc)
+			guide = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--rumble"))
 			do_rumble = 1;
 		else
@@ -436,12 +490,18 @@ int main(int argc, char **argv)
 	signal(SIGTERM, on_signal);
 
 	if (observe) {
-		ev = open_event_node(path, sizeof(path));
+		// A pad being recreated (a type change) can take longer than 10 s
+		// to probe on a debug kernel: wait for it as long as --hold says,
+		// then sample for --hold as well. The test stops reading at the
+		// first state it wants, so the longer worst case costs nothing.
+		ev = open_event_node(path, sizeof(path), hold > 10 ? hold : 10);
 		if (ev < 0) {
 			printf("no event node called %s\n", g_event_name);
 			return 1;
 		}
 		printf("evdev found\n");
+		if (do_rumble)
+			printf("rumble %s\n", rumble(ev) ? "failed" : "sent");
 		fflush(stdout);
 		if (watch)
 			return watch_x(ev, hold);
@@ -474,7 +534,10 @@ int main(int argc, char **argv)
 
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.type = type;
-	if (usb) {
+	if (xbox_name(type)) {
+		g_event_name = xbox_name(type);
+		cfg.flags = usb ? DS4T_VIRTUAL_F_USB : 0;
+	} else if (usb) {
 		cfg.flags = DS4T_VIRTUAL_F_USB;
 		snprintf(usb_name, sizeof(usb_name), "%s %s",
 			 type == DS4T_VIRTUAL_DS4 ? "Sony Computer Entertainment" :
@@ -499,7 +562,7 @@ int main(int argc, char **argv)
 	}
 	printf("created following=%s\n", cfg.hid_id[0] ? cfg.hid_id : "-");
 
-	ev = open_event_node(path, sizeof(path));
+	ev = open_event_node(path, sizeof(path), 10);
 	if (ev < 0) {
 		printf("no event node for the virtual pad\n");
 		return 1;
@@ -510,13 +573,22 @@ int main(int argc, char **argv)
 		struct ds4t_feature report;
 
 		fill_injected(&report);
+		if (touchpad_click)
+			report.data[7] |= 0x02;
 		if (ioctl(fd, DS4T_IOC_CTL_INJECT, &report)) {
 			printf("inject failed: %s\n", strerror(errno));
 			return 1;
 		}
+		sleep_ms(500);
+		print_state(ev, "state");
+		if (guide && guide_burst(fd, ev, &report, guide)) {
+			printf("inject failed: %s\n", strerror(errno));
+			return 1;
+		}
+	} else {
+		sleep_ms(500);	// the fake pad streams at 100 Hz
+		print_state(ev, "state");
 	}
-	sleep_ms(500);	// the fake pad streams at 100 Hz
-	print_state(ev, "state");
 
 	if (do_rumble) {
 		printf("rumble %s\n", rumble(ev) ? "failed" : "sent");
@@ -562,9 +634,9 @@ int main(int argc, char **argv)
 	return 0;
 
 usage:
-	fprintf(stderr, "usage: virtual-check --type 1|2 --mac MAC [--pad-mac MAC] "
-			"[--inject] [--rumble] [--hidraw-rumble usb|bt] [--features ID,..] [--usb] "
+	fprintf(stderr, "usage: virtual-check --type 1..5 --mac MAC [--pad-mac MAC] "
+			"[--inject [--touchpad-click] [--guide N]] [--rumble] [--hidraw-rumble usb|bt] [--features ID,..] [--usb] "
 			"[--stress S] [--hold S]\n"
-			"       virtual-check --observe --name NAME [--hold S] [--watch]\n");
+			"       virtual-check --observe --name NAME [--hold S] [--watch] [--rumble]\n");
 	return 2;
 }
