@@ -1,0 +1,365 @@
+name: Packages
+
+# Builds the Arch, Debian/Ubuntu and Fedora packages and assembles them into
+# the GitHub Pages site (README as the front page, pacman repository under
+# /pacman-repo/, apt under /apt-repo/, dnf under /rpm-repo/; see
+# packaging/README.md), then
+# installs from that site in a clean container of every target release. The
+# result is the `pages-site` artifact.
+#
+# release.yml calls this with `sign: true` and deploys the artifact. On pull
+# requests that touch the packaging it runs unsigned, as a check only.
+#
+# Pages replaces the whole site on every deploy, so every repository is built
+# on every run: if one target fails, nothing is published rather than a site
+# missing that repository.
+on:
+  pull_request:
+    paths:
+      - 'packaging/**'
+      - 'Makefile'
+      - 'tools/ci/**'
+      - '.github/workflows/packages.yml'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      sign:
+        description: Sign the packages and repositories with REPO_GPG_PRIVATE_KEY.
+        type: boolean
+        default: false
+    secrets:
+      REPO_GPG_PRIVATE_KEY:
+        description: Release signing subkey (see packaging/README.md, "Signing").
+        required: false
+    outputs:
+      pages_url:
+        description: Public URL the site is built for.
+        value: ${{ jobs.site.outputs.pages_url }}
+
+concurrency:
+  group: packages-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install build dependencies
+        run: |
+          # multilib provides lib32-glibc/lib32-gcc-libs, needed for the
+          # 32-bit libudev-sony-spoof32.so. Keep this list in sync with
+          # makedepends/depends in packaging/arch/PKGBUILD.in. git comes
+          # before checkout so the full history and tags are fetched with
+          # git rather than a source archive.
+          printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf
+          pacman -Syu --noconfirm --needed git \
+            clang bpf cmake qt6-base qt6-declarative qt6-svg \
+            lib32-glibc lib32-gcc-libs libusb libbpf systemd kmod
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # `git describe --tags` derives the package version.
+          fetch-depth: 0
+
+      - name: Build packages
+        run: |
+          # No secrets in this step: makepkg runs the project's build scripts,
+          # and nothing they execute may be able to reach the signing key.
+          # makepkg refuses to run as root.
+          useradd -m builder
+          chown -R builder .
+          git config --global --add safe.directory "$PWD"
+          runuser -u builder -- git config --global --add safe.directory "$PWD"
+          runuser -u builder -- make arch-pkg
+
+      - name: Sign packages and build the repository database
+        env:
+          REPO_GPG_PRIVATE_KEY: ${{ inputs.sign && secrets.REPO_GPG_PRIVATE_KEY || '' }}
+          SIGN: ${{ inputs.sign }}
+        run: |
+          # POSIX sh (this job runs in an Arch container): the positional
+          # parameters stand in for an array of extra make arguments.
+          set --
+          if [ -n "$REPO_GPG_PRIVATE_KEY" ]; then
+            fpr=$(runuser -u builder -- tools/ci/import-signing-key.sh)
+            # Same detached binary signatures makepkg --sign would have made.
+            for pkg in build/arch/*.pkg.tar.zst; do
+              runuser -u builder -- gpg --batch --yes --local-user "$fpr" --detach-sign --no-armor "$pkg"
+            done
+            set -- "ARCH_SIGN_KEY=$fpr"
+          elif [ "$SIGN" = true ]; then
+            echo "::warning::REPO_GPG_PRIVATE_KEY is not set; publishing unsigned packages."
+          fi
+          runuser -u builder -- make arch-repo "$@"
+
+      - name: Collect the repository
+        run: |
+          # Only what pacman and users fetch: the packages, the database and
+          # their signatures (absent when unsigned). The public key goes to the
+          # site root, shared with the other repositories.
+          mkdir -p site/pacman-repo
+          cd build/arch
+          cp -- ./*.pkg.tar.zst ds4-translator.db ds4-translator.files ../../site/pacman-repo/
+          cp -- ./*.pkg.tar.zst.sig ds4-translator.db.sig ds4-translator.files.sig ../../site/pacman-repo/ 2>/dev/null || true
+          cp "$GITHUB_WORKSPACE/packaging/arch/index.html" ../../site/pacman-repo/
+
+      - name: Upload the repository
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: site-arch
+          path: site/
+          if-no-files-found: error
+
+  # One build per apt suite, in a container of that release, without secrets
+  # (the packages themselves are not signed; apt checks the signed Release
+  # file that deb-repo writes).
+  deb:
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      matrix:
+        include:
+          - image: debian:trixie
+            suite: trixie
+          - image: ubuntu:26.04
+            suite: resolute
+          # Qt 6.4 is older than the 6.5 the UI needs: no ds4-translator-ui.
+          - image: ubuntu:24.04
+            suite: noble
+            profiles: noui
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install tools needed before checkout
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl dpkg-dev
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # `git describe --tags` derives the package version.
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        env:
+          PROFILES: ${{ matrix.profiles }}
+        run: |
+          # Read from packaging/debian/control, so the list lives in one place.
+          # apt-get build-dep takes a directory with debian/control and a
+          # debian/changelog (whose version doesn't matter here).
+          mkdir -p /tmp/deps/debian
+          cp packaging/debian/control /tmp/deps/debian/
+          sed -e 's/@VERSION@/0-1/' -e 's/@SUITE@/unstable/' -e "s/@DATE@/$(date -R)/" \
+            packaging/debian/changelog.in > /tmp/deps/debian/changelog
+          apt-get build-dep -y ${PROFILES:+-P "$PROFILES"} /tmp/deps
+          tools/ci/install-bpftool.sh
+
+      - name: Build packages
+        env:
+          DEB_BUILD_PROFILES: ${{ matrix.profiles }}
+          # Also what `make` reads from /etc/os-release; set here so the
+          # pool directory always matches the artifact name.
+          DEB_SUITE: ${{ matrix.suite }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          make deb-pkg
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deb-${{ matrix.suite }}
+          path: build/deb/pool/
+          if-no-files-found: error
+
+  # The apt repository for every suite: Packages indexes and a Release file
+  # per suite, signed here (the only job of the three with the key).
+  deb-repo:
+    needs: deb
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Download the packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: deb-*
+          merge-multiple: true
+          path: site/apt-repo/pool
+
+      - name: Install apt-ftparchive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+
+      - name: Build and sign the repository
+        env:
+          REPO_GPG_PRIVATE_KEY: ${{ inputs.sign && secrets.REPO_GPG_PRIVATE_KEY || '' }}
+          SIGN: ${{ inputs.sign }}
+        run: |
+          key=
+          if [ -n "$REPO_GPG_PRIVATE_KEY" ]; then
+            key=$(tools/ci/import-signing-key.sh)
+          elif [ "$SIGN" = true ]; then
+            echo "::warning::REPO_GPG_PRIVATE_KEY is not set; publishing an unsigned apt repository."
+          fi
+          packaging/debian/make-repo.sh site/apt-repo ${key:+"$key"}
+
+      - name: Upload the repository
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: site-deb
+          path: site/
+          if-no-files-found: error
+
+  rpm:
+    runs-on: ubuntu-latest
+    container: fedora:${{ matrix.release }}
+    strategy:
+      matrix:
+        release: [44, 45]
+    steps:
+      - name: Install tools needed before checkout
+        run: dnf -y install git make rpm-build rpm-sign createrepo_c gnupg2 'dnf5-command(builddep)'
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # `git describe --tags` derives the package version.
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          # Read from the spec, so the list lives in one place. The
+          # placeholders need valid values (any) for dnf to parse the file.
+          sed -e 's/@PKGVER@/0/g' -e 's/@DATE@/Thu Jan 01 1970/' \
+            packaging/rpm/ds4-translator.spec.in > /tmp/builddep.spec
+          dnf -y builddep /tmp/builddep.spec
+
+      - name: Build packages
+        # No secrets in this step, same as the Arch build.
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          make rpm-pkg
+
+      - name: Sign packages and build the repository
+        env:
+          REPO_GPG_PRIVATE_KEY: ${{ inputs.sign && secrets.REPO_GPG_PRIVATE_KEY || '' }}
+          SIGN: ${{ inputs.sign }}
+          RELEASE: ${{ matrix.release }}
+        run: |
+          key=
+          if [ -n "$REPO_GPG_PRIVATE_KEY" ]; then
+            key=$(tools/ci/import-signing-key.sh)
+          elif [ "$SIGN" = true ]; then
+            echo "::warning::REPO_GPG_PRIVATE_KEY is not set; publishing unsigned packages."
+          fi
+          packaging/rpm/make-repo.sh build/rpm "site/rpm-repo/fedora/$RELEASE/x86_64" ${key:+"$key"}
+
+      - name: Upload the repository
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: site-rpm-${{ matrix.release }}
+          path: site/
+          if-no-files-found: error
+
+  # Merges the repositories into one site and adds the shared files: the
+  # public key, the dnf .repo file and the README as the front page.
+  site:
+    needs: [arch, deb-repo, rpm]
+    runs-on: ubuntu-latest
+    outputs:
+      pages_url: ${{ steps.url.outputs.pages_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Download the repositories
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: site-*
+          merge-multiple: true
+          path: site
+
+      - name: Work out the site URL
+        id: url
+        run: |
+          # Project pages live at https://<owner>.github.io/<repo>/ (owner in
+          # lower case). Pages addresses don't redirect, so a rename or move
+          # changes every URL users configured.
+          owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          echo "pages_url=https://$owner.github.io/${GITHUB_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Add the shared files
+        env:
+          PAGES_URL: ${{ steps.url.outputs.pages_url }}
+          # README links point at the files of the commit being published.
+          LINK_REF: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+        run: |
+          cp packaging/ds4-translator.pub.asc site/
+          sed "s|@PAGES_URL@|$PAGES_URL|g" packaging/rpm/ds4-translator.repo.in > site/rpm-repo/ds4-translator.repo
+          # pandoc/core 3.14: GitHub alert boxes need pandoc 3.1.10 or newer,
+          # more than Ubuntu's package has.
+          docker run --rm -v "$PWD:/data" -u "$(id -u):$(id -g)" --entrypoint /bin/sh \
+            pandoc/core:3.14@sha256:f6c6e92d8b150cc1e106e0fbdf2697dea179c737c99c8dbf36caa907b7ba7e73 \
+            tools/ci/render-readme.sh site "$GITHUB_REPOSITORY" "$LINK_REF"
+
+      - name: Upload the site
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pages-site
+          path: site/
+          if-no-files-found: error
+
+  # Installs from the assembled site the way the packaging READMEs tell users
+  # to, with signature checks on when the site is signed.
+  install-test:
+    needs: site
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: archlinux:base
+            kind: arch
+          - image: debian:trixie
+            kind: deb
+          - image: ubuntu:26.04
+            kind: deb
+          - image: ubuntu:24.04
+            kind: deb
+          - image: fedora:44
+            kind: rpm
+          - image: fedora:45
+            kind: rpm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Download the site
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: pages-site
+          path: site
+
+      - name: Install and check
+        env:
+          KIND: ${{ matrix.kind }}
+          PAGES_URL: ${{ needs.site.outputs.pages_url }}
+        run: tools/ci/package-install-test.sh "$KIND" site "$PAGES_URL"

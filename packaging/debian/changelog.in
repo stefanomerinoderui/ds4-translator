@@ -1,0 +1,6 @@
+ds4-translator (@VERSION@) @SUITE@; urgency=medium
+
+  * Upstream release; see
+    https://github.com/stefanomerinoderui/ds4-translator/releases
+
+ -- stefanomerinoderui <stefanomerinoderui@users.noreply.github.com>  @DATE@

@@ -1,0 +1,7 @@
+[ds4-translator]
+name=ds4-translator
+baseurl=@PAGES_URL@/rpm-repo/fedora/$releasever/$basearch/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=@PAGES_URL@/ds4-translator.pub.asc

@@ -118,6 +118,8 @@ By default, the daemon takes the physical controller away from `hid-playstation`
 
 ```bash
 sudo pacman -S ds4-translator-dkms linux-headers    # Arch: builds the module with DKMS
+sudo apt install ds4-translator-dkms                # Debian/Ubuntu (pulls in the kernel headers)
+sudo dnf install ds4-translator-dkms                # Fedora (pulls in kernel-devel)
 sudo systemctl restart ds4-translator.service       # loads it
 ds4-ctl set-hide-method driver
 ```
@@ -137,7 +139,7 @@ It is opt-in and falls back to `unbind` whenever the module is not loaded. While
 
 ### Build Dependencies
 
-Building from source requires `libusb-1.0`, `libbpf`, `bpftool`, `clang`, `pkg-config`, and standard C/C++ multilib toolchains (for the 32-bit `libudev-sony-spoof32.so` shim). Building the Qt GUI (`make ui`) additionally requires `cmake` and Qt 6 (`qt6-base`, `qt6-declarative`, `qt6-svg`). Use `make install-cli` instead of `make install` on headless systems without Qt 6.
+Building from source requires `libusb-1.0`, `libbpf`, `bpftool`, `clang`, `pkg-config`, and standard C/C++ multilib toolchains (for the 32-bit `libudev-sony-spoof32.so` shim). Building the Qt GUI (`make ui`) additionally requires `cmake` and Qt 6 (`qt6-base`, `qt6-declarative`, `qt6-svg`). Use `make install-cli` instead of `make install` on headless systems without Qt 6. The exact package names per distribution are in the packaging recipes: `packaging/arch/PKGBUILD.in`, `packaging/debian/control` and `packaging/rpm/ds4-translator.spec.in` (see [packaging/README.md](../packaging/README.md)).
 
 ### Running the Test Suites
 

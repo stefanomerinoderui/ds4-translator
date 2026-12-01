@@ -1,0 +1,69 @@
+Source: ds4-translator
+Section: utils
+Priority: optional
+Maintainer: stefanomerinoderui <stefanomerinoderui@users.noreply.github.com>
+# bpftool is a build dependency too, but is not listed: Ubuntu 24.04 has no
+# package for it (only a wrapper bound to the running kernel). CI installs the
+# pinned upstream binary with tools/ci/install-bpftool.sh; on Debian 13 and
+# Ubuntu 26.04 the bpftool package works as well.
+# The Qt dependencies are skipped by the noui build profile (Ubuntu 24.04,
+# whose Qt 6.4 is older than the 6.5 the UI needs).
+Build-Depends: debhelper-compat (= 13),
+               dh-sequence-dkms,
+               clang,
+               gcc-multilib,
+               libbpf-dev,
+               libusb-1.0-0-dev,
+               pkgconf,
+               cmake <!noui>,
+               qt6-base-dev <!noui>,
+               qt6-declarative-dev <!noui>,
+               qt6-svg-dev <!noui>
+Standards-Version: 4.7.0
+Homepage: https://github.com/stefanomerinoderui/ds4-translator
+Rules-Requires-Root: no
+
+Package: ds4-translator
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, kmod, systemd, udev
+# udev-hid-bpf: the HID-BPF transport of the "unbind" hide method on
+# Bluetooth. Not packaged on every release; apt skips a missing Recommends.
+Recommends: udev-hid-bpf
+Suggests: ds4-translator-dkms, ds4-translator-ui, libc6-i386
+Description: maps a DualShock 4 to a virtual DualShock 4, DualSense or Xbox pad
+ ds4-translator reads a physical DualShock 4 (USB or Bluetooth) and presents
+ it to games as a virtual DualShock 4, DualSense or Xbox 360/One/Series
+ controller, hiding the physical one.
+ .
+ This package contains the daemon, its systemd service, the ds4-ctl
+ command-line tool and the udev spoof shims (the 32-bit one needs
+ libc6-i386).
+
+Package: ds4-translator-ui
+Architecture: amd64
+Build-Profiles: <!noui>
+# The QML modules are loaded at run time, so dh_shlibdeps can't see them.
+Depends: ${shlibs:Depends},
+         ${misc:Depends},
+         ds4-translator (= ${binary:Version}),
+         qml6-module-qtqml-workerscript,
+         qml6-module-qtquick,
+         qml6-module-qtquick-controls,
+         qml6-module-qtquick-layouts,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-templates,
+         qml6-module-qtquick-window,
+         qt6-svg-plugins
+Description: Qt settings window and tray applet for ds4-translator
+ Graphical front-end for the ds4-translator daemon: emulation settings, a
+ live view of the controller and a system tray applet.
+
+Package: ds4-translator-dkms
+Architecture: all
+Depends: ${misc:Depends}, dkms
+Recommends: linux-headers-amd64 | linux-headers-generic
+Description: kernel modules for ds4-translator, built by DKMS
+ Claims the physical DualShock 4 before any other driver (hide method
+ "driver") and emulates the controller in the kernel (backends "kernel" and
+ "kernel-usb"). DKMS rebuilds the modules for every installed kernel that has
+ headers.

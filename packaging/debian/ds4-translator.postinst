@@ -1,0 +1,29 @@
+#!/bin/sh
+# The debhelper snippets below create the ds4-translator group
+# (dh_installsysusers) before anything else runs. Like the Arch package, the
+# service is never enabled here; see the messages printed on first install.
+set -e
+
+#DEBHELPER#
+
+if [ "$1" = configure ]; then
+    # Apply the hide rules to controllers that are already plugged in. Skipped
+    # where udev isn't running (containers, chroots).
+    if [ -d /run/udev ]; then
+        udevadm control --reload-rules || true
+        udevadm trigger --subsystem-match=hidraw --subsystem-match=input || true
+    fi
+
+    if [ -z "$2" ]; then
+        echo ">>> Enable and start the daemon with:"
+        echo ">>>   sudo systemctl enable --now ds4-translator.service"
+        echo ">>> Changing settings (ds4-ctl, the settings window) needs the"
+        echo ">>> ds4-translator group; status and the live monitor work for everyone:"
+        echo ">>>   sudo usermod -aG ds4-translator \"\$USER\"   (then log in again)"
+    elif [ -d /run/systemd/system ]; then
+        # Upgrade: restart the daemon if it was running (rules: --no-stop-on-upgrade).
+        systemctl try-restart ds4-translator.service || true
+    fi
+fi
+
+exit 0

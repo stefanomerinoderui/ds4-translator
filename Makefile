@@ -21,6 +21,11 @@ PREFIX    = /usr/local
 BINDIR    = $(PREFIX)/bin
 SYSTEMDDIR = /etc/systemd/system
 UDEVRULESDIR = /etc/udev/rules.d
+# Where the 64- and 32-bit udev spoof shims go. The defaults suit Arch and
+# Debian; on Fedora the 64-bit libdir is /usr/lib64 and the 32-bit one
+# /usr/lib, so the RPM spec sets both.
+LIBDIR    = /usr/lib
+LIB32DIR  = /usr/lib32
 
 # This project talks to the kernel through raw ioctls, configfs, and manual
 # struct-packed HID reports -- exactly the code where an unnoticed implicit
@@ -325,8 +330,8 @@ endif
 stage-cli: all
 	install -D -m 755 $(TARGET_DAEMON) $(DESTDIR)$(BINDIR)/$(notdir $(TARGET_DAEMON))
 	install -D -m 755 $(TARGET_CTL) $(DESTDIR)$(BINDIR)/$(notdir $(TARGET_CTL))
-	install -D -m 755 $(TARGET_SPOOF) $(DESTDIR)/usr/lib/$(notdir $(TARGET_SPOOF))
-	install -D -m 755 $(TARGET_SPOOF32) $(DESTDIR)/usr/lib32/$(notdir $(TARGET_SPOOF32))
+	install -D -m 755 $(TARGET_SPOOF) $(DESTDIR)$(LIBDIR)/$(notdir $(TARGET_SPOOF))
+	install -D -m 755 $(TARGET_SPOOF32) $(DESTDIR)$(LIB32DIR)/$(notdir $(TARGET_SPOOF32))
 	install -D -m 755 rebind-unbound-controllers.sh $(DESTDIR)$(BINDIR)/rebind-unbound-controllers.sh
 	install -d $(DESTDIR)$(SYSTEMDDIR)
 	sed 's|/usr/local/bin|$(BINDIR)|g' ds4-translator.service > $(DESTDIR)$(SYSTEMDDIR)/ds4-translator.service
@@ -342,7 +347,7 @@ stage-cli: all
 # The kernel module's sources as a DKMS tree (the ds4-translator-dkms package).
 # Self-contained: ds4t.h is copied next to the sources, because the Kbuild
 # include path into ../include/uapi only exists in the repository.
-DKMS_VERSION ?= $(ARCH_PKGVER)
+DKMS_VERSION ?= $(PKGVER)
 DKMS_SRCDIR   = $(DESTDIR)/usr/src/ds4-translator-$(DKMS_VERSION)
 stage-dkms:
 	install -d $(DKMS_SRCDIR)
@@ -351,15 +356,42 @@ stage-dkms:
 	sed 's|@VERSION@|$(DKMS_VERSION)|' kernel/dkms.conf.in > $(DKMS_SRCDIR)/dkms.conf
 	chmod 644 $(DKMS_SRCDIR)/dkms.conf
 
+# Package version shared by the Arch, Debian and RPM packages, none of which
+# allows '-' in the upstream version:
+#   v0.6.0-7-g32cad17-dirty -> 0.6.0.r7.g32cad17.dirty
+PKGVER := $(shell echo '$(VERSION)' | sed -e 's/^v//' -e 's/-\([0-9]*\)-g/.r\1.g/' -e 's/-/./g')
+
+# $(call pkg_tree,<dir>): copies the working tree (uncommitted changes
+# included, so what you test is what you package) to
+# <dir>/ds4-translator-$(PKGVER), plus a VERSION file since the copy has no
+# .git. The starting point of arch-pkg, deb-pkg and rpm-pkg.
+define pkg_tree
+	rm -rf $(1)/ds4-translator-$(PKGVER)
+	mkdir -p $(1)/ds4-translator-$(PKGVER)
+	git ls-files -co --exclude-standard -z | grep -zv '^\.claude/' | \
+	    xargs -0 cp --parents -t $(1)/ds4-translator-$(PKGVER)
+	echo '$(VERSION)' > $(1)/ds4-translator-$(PKGVER)/VERSION
+endef
+
+# $(call pkg_tarball,<dir>): pkg_tree, turned into
+# <dir>/ds4-translator-$(PKGVER).tar.gz (the copy itself is removed).
+define pkg_tarball
+	$(call pkg_tree,$(1))
+	tar -czf $(1)/ds4-translator-$(PKGVER).tar.gz -C $(1) ds4-translator-$(PKGVER)
+	rm -rf $(1)/ds4-translator-$(PKGVER)
+endef
+
+# Optional GPG key (fingerprint or ID) that deb-repo and rpm-repo sign the
+# repository metadata (and the RPMs) with; unsigned when empty. Needs the key
+# in the caller's keyring.
+REPO_SIGN_KEY ?=
+
 # Installable Arch Linux package(s), built by makepkg from a snapshot of the
-# working tree (uncommitted changes included, so what you test is what you
-# package). Produces three split packages in $(ARCH_PKG_DIR): ds4-translator
+# working tree. Produces three split packages in $(ARCH_PKG_DIR): ds4-translator
 # (daemon + CLI), ds4-translator-ui and ds4-translator-dkms (kernel module). Install with
 #   sudo pacman -U build/arch/ds4-translator-*.pkg.tar.zst
 # Must run as a regular user -- makepkg refuses to run as root.
 ARCH_PKG_DIR = $(BUILD_DIR)/arch
-# pacman versions can't contain '-': v0.6.0-7-g32cad17-dirty -> 0.6.0.r7.g32cad17.dirty
-ARCH_PKGVER := $(shell echo '$(VERSION)' | sed -e 's/^v//' -e 's/-\([0-9]*\)-g/.r\1.g/' -e 's/-/./g')
 
 # Optional GPG key (fingerprint or ID) to sign the packages and the repository
 # database with; unsigned when empty. Needs the key in the caller's keyring.
@@ -370,14 +402,8 @@ arch-pkg:
 	@if [ "$$(id -u)" -eq 0 ]; then echo "arch-pkg: run as a regular user, not root (makepkg refuses root)." >&2; exit 1; fi
 	@command -v makepkg >/dev/null || { echo "arch-pkg: makepkg not found -- this target needs an Arch-based system." >&2; exit 1; }
 	rm -rf $(ARCH_PKG_DIR)
-	mkdir -p $(ARCH_PKG_DIR)/ds4-translator-$(ARCH_PKGVER)
-	git ls-files -co --exclude-standard -z | grep -zv '^\.claude/' | \
-	    xargs -0 cp --parents -t $(ARCH_PKG_DIR)/ds4-translator-$(ARCH_PKGVER)
-	echo '$(VERSION)' > $(ARCH_PKG_DIR)/ds4-translator-$(ARCH_PKGVER)/VERSION
-	tar -czf $(ARCH_PKG_DIR)/ds4-translator-$(ARCH_PKGVER).tar.gz \
-	    -C $(ARCH_PKG_DIR) ds4-translator-$(ARCH_PKGVER)
-	rm -rf $(ARCH_PKG_DIR)/ds4-translator-$(ARCH_PKGVER)
-	sed 's|@PKGVER@|$(ARCH_PKGVER)|' packaging/arch/PKGBUILD.in > $(ARCH_PKG_DIR)/PKGBUILD
+	$(call pkg_tarball,$(ARCH_PKG_DIR))
+	sed 's|@PKGVER@|$(PKGVER)|' packaging/arch/PKGBUILD.in > $(ARCH_PKG_DIR)/PKGBUILD
 	cp packaging/arch/ds4-translator.install $(ARCH_PKG_DIR)/
 	cd $(ARCH_PKG_DIR) && makepkg -f --cleanbuild $(ARCH_SIGN_FLAGS)
 	@echo
@@ -403,6 +429,74 @@ arch-repo:
 	    cp ds4-translator.db.tar.zst.sig ds4-translator.db.sig && \
 	    cp ds4-translator.files.tar.zst.sig ds4-translator.files.sig; \
 	fi
+
+# Debian/Ubuntu packages for the release this machine runs (see
+# packaging/debian/README.md), built by dpkg-buildpackage from a snapshot of
+# the working tree into $(DEB_PKG_DIR)/pool/<suite>/, the layout deb-repo
+# expects. Install the build dependencies first with apt-get build-dep (the
+# README shows how). Releases whose Qt is older than 6.5 (Ubuntu 24.04) build
+# without the UI package:
+#   DEB_BUILD_PROFILES=noui make deb-pkg
+DEB_PKG_DIR = $(BUILD_DIR)/deb
+# The apt suite: the release's codename (trixie, noble, ...).
+DEB_SUITE ?= $(shell . /etc/os-release 2>/dev/null && echo "$$VERSION_CODENAME")
+# Appended to the Debian revision, so each release's packages have their own
+# file names: 0.7.0-1~debian13, 0.7.0-1~ubuntu24.04.
+DEB_SUITE_TAG ?= $(shell . /etc/os-release 2>/dev/null && echo "$$ID$$VERSION_ID")
+DEB_VERSION = $(PKGVER)-1~$(DEB_SUITE_TAG)
+# The changelog entry's date is the commit's, so rebuilding a tag gives the
+# same packages.
+DEB_DATE := $(shell git log -1 --format=%aD 2>/dev/null || date -R)
+DEB_SRC_DIR = $(DEB_PKG_DIR)/src/ds4-translator-$(PKGVER)
+
+deb-pkg:
+	@command -v dpkg-buildpackage >/dev/null || { echo "deb-pkg: dpkg-buildpackage not found -- this target needs a Debian-based system (dpkg-dev)." >&2; exit 1; }
+	@test -n "$(DEB_SUITE)" -a -n "$(DEB_SUITE_TAG)" || { echo "deb-pkg: set DEB_SUITE and DEB_SUITE_TAG (not found in /etc/os-release)." >&2; exit 1; }
+	rm -rf $(DEB_PKG_DIR)/src $(DEB_PKG_DIR)/pool/$(DEB_SUITE)
+	$(call pkg_tree,$(DEB_PKG_DIR)/src)
+	cp -r packaging/debian $(DEB_SRC_DIR)/debian
+	rm -f $(DEB_SRC_DIR)/debian/changelog.in $(DEB_SRC_DIR)/debian/README.md $(DEB_SRC_DIR)/debian/make-repo.sh
+	sed -e 's|@VERSION@|$(DEB_VERSION)|' -e 's|@SUITE@|$(DEB_SUITE)|' -e 's|@DATE@|$(DEB_DATE)|' \
+	    packaging/debian/changelog.in > $(DEB_SRC_DIR)/debian/changelog
+	cd $(DEB_SRC_DIR) && dpkg-buildpackage -b -us -uc
+	mkdir -p $(DEB_PKG_DIR)/pool/$(DEB_SUITE)
+	mv $(DEB_PKG_DIR)/src/*.deb $(DEB_PKG_DIR)/pool/$(DEB_SUITE)/
+	@echo
+	@echo "Packages built in $(DEB_PKG_DIR)/pool/$(DEB_SUITE):"
+	@ls -1 $(DEB_PKG_DIR)/pool/$(DEB_SUITE)/
+	@echo "Install with: sudo apt install ./$(DEB_PKG_DIR)/pool/$(DEB_SUITE)/ds4-translator_*.deb"
+
+# Turns every suite under $(DEB_PKG_DIR)/pool/ into an apt repository
+# (dists/<suite>/...) in $(DEB_PKG_DIR), signed with REPO_SIGN_KEY if set.
+deb-repo:
+	packaging/debian/make-repo.sh $(DEB_PKG_DIR) $(REPO_SIGN_KEY)
+
+# Fedora packages (see packaging/rpm/README.md), built by rpmbuild from a
+# snapshot of the working tree into $(RPM_PKG_DIR)/RPMS/. Install the build
+# dependencies first with dnf builddep (the README shows how).
+RPM_PKG_DIR = $(BUILD_DIR)/rpm
+# The %changelog date (the commit's, as for deb-pkg), which rpmbuild also
+# uses as SOURCE_DATE_EPOCH.
+RPM_DATE := $(shell git log -1 --format=%ad --date=format:'%a %b %d %Y' 2>/dev/null || date +'%a %b %d %Y')
+
+rpm-pkg:
+	@command -v rpmbuild >/dev/null || { echo "rpm-pkg: rpmbuild not found -- install rpm-build." >&2; exit 1; }
+	rm -rf $(RPM_PKG_DIR)
+	$(call pkg_tarball,$(RPM_PKG_DIR)/SOURCES)
+	mkdir -p $(RPM_PKG_DIR)/SPECS
+	sed -e 's|@PKGVER@|$(PKGVER)|g' -e 's|@DATE@|$(RPM_DATE)|' \
+	    packaging/rpm/ds4-translator.spec.in > $(RPM_PKG_DIR)/SPECS/ds4-translator.spec
+	rpmbuild -bb --define '_topdir $(abspath $(RPM_PKG_DIR))' $(RPM_PKG_DIR)/SPECS/ds4-translator.spec
+	@echo
+	@echo "Packages built in $(RPM_PKG_DIR)/RPMS:"
+	@ls -1 $(RPM_PKG_DIR)/RPMS/*/*.rpm
+	@echo "Install with: sudo dnf install $(RPM_PKG_DIR)/RPMS/*/*.rpm"
+
+# Turns the packages rpm-pkg built into a dnf repository in
+# $(RPM_PKG_DIR)/repo, the packages and repodata signed with REPO_SIGN_KEY if
+# set.
+rpm-repo:
+	packaging/rpm/make-repo.sh $(RPM_PKG_DIR) $(RPM_PKG_DIR)/repo $(REPO_SIGN_KEY)
 
 
 # ------------------------------------------------------------------- tests
@@ -612,8 +706,8 @@ uninstall-cli:
 	systemctl disable --now ds4-translator.service || true
 	rm -f $(DESTDIR)$(BINDIR)/$(notdir $(TARGET_DAEMON))
 	rm -f $(DESTDIR)$(BINDIR)/$(notdir $(TARGET_CTL))
-	rm -f $(DESTDIR)/usr/lib/$(notdir $(TARGET_SPOOF))
-	rm -f $(DESTDIR)/usr/lib32/$(notdir $(TARGET_SPOOF32))
+	rm -f $(DESTDIR)$(LIBDIR)/$(notdir $(TARGET_SPOOF))
+	rm -f $(DESTDIR)$(LIB32DIR)/$(notdir $(TARGET_SPOOF32))
 	rm -f $(DESTDIR)$(BINDIR)/rebind-unbound-controllers.sh
 	rm -f $(DESTDIR)$(SYSTEMDDIR)/ds4-translator.service
 	rm -f $(DESTDIR)$(UDEVRULESDIR)/72-ds4-translator-hide.rules
@@ -629,5 +723,6 @@ uninstall-cli:
 
 .PHONY: all debug clean install install-cli stage-cli uninstall uninstall-cli \
         ui install-ui stage-ui uninstall-ui install-ui-user uninstall-ui-user arch-pkg arch-repo \
+        deb-pkg deb-repo rpm-pkg rpm-repo \
         kernel kernel-check kernel-lint kernel-test kernel-test-debug stage-dkms tidy lint \
         test test-unit test-perf test-fuzz test-component test-smoke test-completion test-integration test-sanitize test-tsan test-cbmc test-security-static test-hwtest

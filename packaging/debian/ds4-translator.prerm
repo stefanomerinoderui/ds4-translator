@@ -1,0 +1,15 @@
+#!/bin/sh
+# Same as the Arch package: removing the package stops and disables the
+# service the user enabled (dh_installsystemd --no-start leaves this out).
+set -e
+
+if [ "$1" = remove ]; then
+    systemctl disable ds4-translator.service >/dev/null 2>&1 || true
+    if [ -d /run/systemd/system ]; then
+        systemctl stop ds4-translator.service || true
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0
