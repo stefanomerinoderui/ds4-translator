@@ -155,6 +155,7 @@ make test-completion       # bash/fish/zsh tab-completion of ds4-ctl (tests/comp
 make test-integration      # real daemon + ds4-ctl on a scratch dir (tests/integration)
 make test-sanitize         # unit + USB transport suites under ASan + UBSan
 make test-perf             # per-report hot-path time budgets (tests/perf)
+tests/perf/usbmon-latency.py CAPTURE --phys B:D --virt B:D   # delay and jitter of the emulated pad, from a usbmon capture
 make test-fuzz             # libFuzzer over text parsers, uevent reader and kernel report translation, needs clang (FUZZ_SECONDS=30)
 make test-tsan             # unit + transport suites under ThreadSanitizer
 make test-cbmc             # CBMC bounded proofs of kernel/ds4t-translate.c, needs cbmc (CBMC_PROOFS='crc32 ...')

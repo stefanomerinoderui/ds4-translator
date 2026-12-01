@@ -91,8 +91,8 @@ What that gains:
 - **Output pacing.** `xpad`'s rumble goes through the core's paced, tested
   path to the pad (25 ms over Bluetooth) instead of the daemon's relay.
 - **Fewer crossings.** No daemon wakeup between the pad's report and the
-  host's, so less jitter when the machine is busy. Nobody has measured this
-  yet; see below.
+  host's, so less jitter when the machine is busy: under load its p99 delay
+  stayed at 130 µs where `functionfs` reached 560 µs (see below).
 
 What it does not gain:
 
@@ -113,8 +113,8 @@ command 0x07, with a second counter), sent only when it changes. A press and
 release in quick succession must both reach `xpad`, so the gadget queues
 these event packets ahead of the input report, which a newer one may replace
 while it waits. The counters and the last Guide state live in the core under
-the input lock that already orders delivery. Whether the fewer crossings cut
-jitter measurably is still to be measured.
+the input lock that already orders delivery. The fewer crossings do cut
+jitter under load, by a few hundred microseconds at the tail (section 8).
 
 ## 3. Option A design: `hid-ds4-translator`
 
@@ -546,11 +546,30 @@ access, by design. This is already true of the `unlink` method.
 
 - **The Xbox pads on `kernel-usb` in games.** The Xbox 360 was tested with a
   physical DS4 on 2026-11-30: games detect the pad and take its input, and
-  rumble works in Rocket League. The One S and Series X|S have only met
-  `xpad`, in the VM. Not yet recorded: the pad on Bluetooth against USB,
-  Steam Input, and whether the input jitter it was meant to cut is
-  measurable at all (evdev timestamps, `functionfs` against `kernel-usb`,
-  with the machine under load).
+  rumble works in Rocket League. The Series X|S has run on a physical DS4
+  for the measurement below, with `xpad` taking its reports; the One S has
+  only met `xpad`, in the VM. Not yet recorded: the One S and Series X|S in
+  games, the pad on Bluetooth against USB, and Steam Input.
+- **Delay and jitter, `functionfs` against `kernel-usb`.** Measured on
+  2026-12-01 with `tests/perf/usbmon-latency.py`: a physical DS4 on USB, the
+  Series X|S emulated on `dummy_hcd`, usbmon capturing both buses for 30 s
+  (7500 reports each), idle and with `yes` running on every CPU. The delay is
+  from the physical pad's report completing to the emulated one's, in
+  microseconds:
+
+  | Backend      | Load | Mean | Stdev | p99 | Max  |
+  |--------------|------|------|-------|-----|------|
+  | `functionfs` | idle | 98   | 57    | 181 | 2354 |
+  | `functionfs` | busy | 97   | 136   | 559 | 3133 |
+  | `kernel-usb` | idle | 70   | 62    | 131 | 2320 |
+  | `kernel-usb` | busy | 67   | 41    | 129 | 1258 |
+
+  Every physical report reaches the host on both backends, one every 4 ms.
+  `kernel-usb` is about 30 µs faster, and under load its spread does not
+  grow: p99 stays at 130 µs where `functionfs` goes from 181 to 559, and its
+  worst case halves. All of it is well under the 4 ms report interval, so a
+  game sees the same input either way; the gain is the tail, which is what
+  a busy machine hits. One run each, on one machine (CachyOS, 7.3 kernel).
 - **Real hardware.** The module is in daily use on a physical DualShock 4
   with the `driver` hide method, over Bluetooth (`bluetoothd`'s `uhid`
   session) and USB. That covers probe, the calibration read, output pacing,
