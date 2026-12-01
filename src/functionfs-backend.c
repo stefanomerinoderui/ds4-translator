@@ -439,28 +439,10 @@ static void* ep0_loop(void *arg) {
 // Decodes a host->device OUT report (rumble/LED) into req; returns the
 // DS4T_OUT_* bits it carries.
 static unsigned int decode_output(int target_type, const uint8_t *data, size_t len, struct ds4t_output *req) {
-    if (target_type == FFS_TARGET_XBOX360) {
-        // Rumble: 00 08 00 <strong> <weak> 00 00 00. LED (01 03 xx) and
-        // everything else is ignored -- there is no lightbar to drive.
-        if (len >= 5 && data[0] == 0x00 && data[1] == 0x08) {
-            req->motor_left = data[3];
-            req->motor_right = data[4];
-            return DS4T_OUT_RUMBLE;
-        }
-        return 0;
-    }
-    if (is_gip_target(target_type)) {
-        // GIP rumble: 09 00 <seq> 09 00 <motor mask> <lt> <rt> <strong>
-        // <weak> ... with strong/weak as magnitude/512 (0-127). The init
-        // packets xpad sends on open (power, LED, auth) need no answer and
-        // are ignored along with everything else.
-        if (len >= 10 && data[0] == 0x09) {
-            req->motor_left = data[8] > 127 ? 255 : (uint8_t)(data[8] * 2);
-            req->motor_right = data[9] > 127 ? 255 : (uint8_t)(data[9] * 2);
-            return DS4T_OUT_RUMBLE;
-        }
-        return 0;
-    }
+    // Rumble only: an Xbox pad's LED and init packets have nothing the DS4
+    // can show, so the parsers ignore them.
+    if (target_type == FFS_TARGET_XBOX360) return ds4t_parse_xbox360_output(data, len, req);
+    if (is_gip_target(target_type)) return ds4t_parse_gip_output(data, len, req);
     return ds4t_parse_output(target_type == FFS_TARGET_DUALSENSE, data, len, req);
 }
 

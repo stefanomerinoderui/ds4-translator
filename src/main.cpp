@@ -2544,10 +2544,11 @@ static void drain_stale_reports(int fd) {
 // Guide (PS) is a separate "virtual key" packet on GIP, sent only when it
 // changes. It goes through the event queue because a press and release in
 // quick succession must both arrive, which the newest-wins input mailbox
-// cannot guarantee. Option byte 0x20 (internal, no ack requested): xpad only
-// acks the 0x30 variant, and nothing here would handle the ack.
+// cannot guarantee. The packet asks for no ack: xpad only acks the 0x30
+// variant, and nothing here would handle the ack.
 static void send_gip_guide_event(bool pressed) {
-    const uint8_t packet[6] = { 0x07, 0x20, g_gip_key_seq, 0x02, (uint8_t)(pressed ? 0x01 : 0x00), 0x5b };
+    uint8_t packet[DS4T_GIP_GUIDE_SIZE];
+    ds4t_build_gip_guide(pressed, g_gip_key_seq, packet);
     if (functionfs_send_event_packet(&virtual_functionfs, packet, sizeof(packet))) {
         g_gip_key_seq++;
         g_gip_guide_down = pressed;
@@ -2584,18 +2585,19 @@ static void emit_input_report(ControllerType type, const struct ds4t_input& in, 
         return;
     }
 
+    // The Xbox reports are the kernel module's own builders
+    // (kernel/ds4t-translate.c), so FunctionFS and kernel-usb send the same.
     if (type == TYPE_XBOX360) {
-        uint8_t report[XBOX360_REPORT_SIZE];
-        build_xbox360_report(input_common(in), report);
+        uint8_t report[DS4T_XBOX360_REPORT_SIZE];
+        ds4t_build_xbox360(&in, report);
         functionfs_send_input_report(&virtual_functionfs, report, sizeof(report));
         return;
     }
     if (controller_type_is_gip(type)) {
-        const struct dualshock4_input_report_common common = input_common(in);
-        const bool guide = (common.buttons[2] & 0x01) != 0;
+        const bool guide = ds4t_input_guide(&in);
         if (guide != g_gip_guide_down) send_gip_guide_event(guide);
-        uint8_t report[FFS_PACKET_MAX];
-        const size_t size = build_gip_input_report(common, type == TYPE_XBOXSERIES, g_gip_input_seq++, report);
+        uint8_t report[DS4T_GIP_SERIES_REPORT_SIZE];
+        const size_t size = ds4t_build_gip(&in, type == TYPE_XBOXSERIES, g_gip_input_seq++, report);
         functionfs_send_input_report(&virtual_functionfs, report, size);
         return;
     }

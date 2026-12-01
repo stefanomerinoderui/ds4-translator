@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "ds4t-translate.h"
-#include "translate.h"
 
 namespace {
 
@@ -143,61 +142,62 @@ TEST(KernelTranslate, Regression_BuildersClampTheTouchCount) {
     }
 }
 
-// The Xbox 360 report is still built by the daemon for its FunctionFS gadget
-// (src/translate.cpp); the kernel-usb gadget must present the same bytes.
-TEST(KernelTranslate, Xbox360MatchesDaemon) {
-    for (uint8_t seed = 0; seed < 32; ++seed) {
-        for (uint8_t hat = 0; hat < 16; ++hat) {
-            auto usb = usb_report(seed, 0);
-            usb[1 + 4] = uint8_t((usb[1 + 4] & 0xF0) | hat);
-            if (seed == 0) {
-                // The clamps: full deflection both ways on every stick.
-                usb[1] = 0;
-                usb[2] = 255;
-                usb[3] = 255;
-                usb[4] = 0;
-            }
-            ds4t_input k;
-            ASSERT_EQ(0, ds4t_parse_input(usb.data(), usb.size(), &k));
+// The Xbox reports, for the kernel-usb gadget and the daemon's FunctionFS one
+// alike. The daemon used to build them itself; the golden checksums are that
+// copy's output over the same matrix (every hat value, stick and trigger
+// extremes on seed 0), with full right/down scaled to 32767 since.
+namespace {
 
-            uint8_t want[XBOX360_REPORT_SIZE], got[DS4T_XBOX360_REPORT_SIZE];
-            static_assert(sizeof(want) == sizeof(got), "same wire format");
-            build_xbox360_report(input_common(k), want);
-            ds4t_build_xbox360(&k, got);
-            EXPECT_EQ(0, std::memcmp(want, got, sizeof(want)))
-                << "seed=" << int(seed) << " hat=" << int(hat);
+std::vector<uint8_t> xbox_matrix_input(uint8_t seed, uint8_t hat, bool full_triggers) {
+    auto usb = usb_report(seed, 0);
+    usb[1 + 4] = uint8_t((usb[1 + 4] & 0xF0) | hat);
+    if (seed == 0) {
+        usb[1] = 0;
+        usb[2] = 255;
+        usb[3] = 255;
+        usb[4] = 0;
+        if (full_triggers) {
+            usb[1 + 7] = 255;
+            usb[1 + 8] = 255;
         }
     }
+    return usb;
 }
 
-// The GIP pads (Xbox One S, Series X|S): the same, for the FunctionFS
-// gadget's reports.
-TEST(KernelTranslate, GipMatchesDaemon) {
+} // namespace
+
+TEST(KernelTranslate, Xbox360MatchesGoldenOutput) {
+    std::vector<uint8_t> all;
+    for (uint8_t seed = 0; seed < 32; ++seed) {
+        for (uint8_t hat = 0; hat < 16; ++hat) {
+            const auto usb = xbox_matrix_input(seed, hat, false);
+            ds4t_input k;
+            ASSERT_EQ(0, ds4t_parse_input(usb.data(), usb.size(), &k));
+            uint8_t out[DS4T_XBOX360_REPORT_SIZE];
+            ds4t_build_xbox360(&k, out);
+            all.insert(all.end(), out, out + sizeof(out));
+        }
+    }
+    ASSERT_EQ(all.size(), 10240u);
+    EXPECT_EQ(ds4t_crc32(0, all.data(), all.size()), 0x356ca906u);
+}
+
+TEST(KernelTranslate, GipMatchesGoldenOutput) {
+    std::vector<uint8_t> all;
     for (bool series : {false, true}) {
         for (uint8_t seed = 0; seed < 32; ++seed) {
             for (uint8_t hat = 0; hat < 16; ++hat) {
-                auto usb = usb_report(seed, 0);
-                usb[1 + 4] = uint8_t((usb[1 + 4] & 0xF0) | hat);
-                if (seed == 0) {
-                    usb[1] = 0;
-                    usb[2] = 255;
-                    usb[3] = 255;
-                    usb[4] = 0;
-                    usb[1 + 7] = 255; // full triggers
-                    usb[1 + 8] = 255;
-                }
+                const auto usb = xbox_matrix_input(seed, hat, true);
                 ds4t_input k;
                 ASSERT_EQ(0, ds4t_parse_input(usb.data(), usb.size(), &k));
-
-                uint8_t want[FFS_PACKET_MAX], got[DS4T_GIP_SERIES_REPORT_SIZE];
-                const uint8_t seq = uint8_t(seed * 16 + hat);
-                const size_t want_size = build_gip_input_report(input_common(k), series, seq, want);
-                ASSERT_EQ(want_size, ds4t_build_gip(&k, series, seq, got));
-                EXPECT_EQ(0, std::memcmp(want, got, want_size))
-                    << "series=" << series << " seed=" << int(seed) << " hat=" << int(hat);
+                uint8_t out[DS4T_GIP_SERIES_REPORT_SIZE];
+                const size_t size = ds4t_build_gip(&k, series, uint8_t(seed * 16 + hat), out);
+                all.insert(all.end(), out, out + size);
             }
         }
     }
+    ASSERT_EQ(all.size(), 33792u);
+    EXPECT_EQ(ds4t_crc32(0, all.data(), all.size()), 0x2c69965eu);
 }
 
 TEST(KernelTranslate, GipGuideIsTheVirtualKeyPacket) {

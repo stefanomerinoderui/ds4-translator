@@ -12,8 +12,8 @@
 
 #include <string>
 
-#include "functionfs-backend.h" // FFS_PACKET_MAX
-// The DS4/DualSense formats themselves, shared with the kernel module.
+// The pad formats themselves (DS4, DualSense, the Xbox pads), shared with the
+// kernel module.
 #include "../kernel/ds4t-translate.h"
 
 enum ControllerType {
@@ -110,18 +110,5 @@ constexpr uint8_t DS4_IMU_CAL_USB_ID = 0x02;
 constexpr uint8_t DS4_IMU_CAL_BT_ID = 0x05;
 constexpr size_t DS4_IMU_CAL_USB_SIZE = 37;
 constexpr size_t DS4_IMU_CAL_BT_SIZE = 41;
-
-int16_t xbox_stick_axis(uint8_t value, bool invert);
-uint8_t xbox_dpad_bits(uint8_t hat);
-void put_le16(uint8_t* out, uint16_t value);
-
-constexpr size_t XBOX360_REPORT_SIZE = 20;
-constexpr size_t GIP_ONE_REPORT_SIZE = 18;
-constexpr size_t GIP_SERIES_REPORT_SIZE = 48;
-constexpr size_t GIP_SERIES_SHARE_OFFSET = GIP_SERIES_REPORT_SIZE - 26;
-
-void build_xbox360_report(const dualshock4_input_report_common& common, uint8_t out[XBOX360_REPORT_SIZE]);
-size_t build_gip_input_report(const dualshock4_input_report_common& common, bool series,
-                              uint8_t seq, uint8_t out[FFS_PACKET_MAX]);
 
 #endif // DS4_TRANSLATE_H

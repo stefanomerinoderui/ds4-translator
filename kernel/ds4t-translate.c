@@ -283,17 +283,21 @@ void ds4t_build_dualsense(const struct ds4t_input *in, u8 seq,
 #define X360_TRIGGERS		4
 #define X360_STICKS		6	/* four little-endian s16 */
 
-/* An 8-bit stick axis, 128 centred, as the s16 an Xbox pad reports. */
+/*
+ * An 8-bit stick axis, 128 centred, as the s16 an Xbox pad reports. The two
+ * halves are unequal (128 steps below the centre, 127 above), so each is
+ * scaled on its own and both full deflections reach the ends of the range:
+ * 0 -> -32768, 255 -> 32767. Only the inverted full left/up overflows.
+ */
 static u16 xbox_stick_axis(u8 value, bool invert)
 {
-	int v = ((int)value - 128) * 257;
+	int offset = (int)value - 128;
+	int v = offset < 0 ? offset * 256 : offset * 32767 / 127;
 
 	if (invert)
 		v = -v;
 	if (v > 32767)
 		v = 32767;
-	if (v < -32768)
-		v = -32768;
 	return (u16)(s16)v;
 }
 

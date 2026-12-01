@@ -57,14 +57,14 @@ TEST(Perf, Crc32OfBluetoothReport) {
 }
 
 TEST(Perf, XboxReportBuilders) {
-    dualshock4_input_report_common c = {};
-    uint8_t x360[XBOX360_REPORT_SIZE];
-    uint8_t gip[FFS_PACKET_MAX];
+    ds4t_input in = {};
+    uint8_t x360[DS4T_XBOX360_REPORT_SIZE];
+    uint8_t gip[DS4T_GIP_SERIES_REPORT_SIZE];
     volatile size_t sink = 0;
     const double ns = ns_per_op(200000, [&](int i) {
-        c.x = static_cast<uint8_t>(i);
-        build_xbox360_report(c, x360);
-        sink = sink + build_gip_input_report(c, true, static_cast<uint8_t>(i), gip);
+        in.common[0] = static_cast<uint8_t>(i);
+        ds4t_build_xbox360(&in, x360);
+        sink = sink + ds4t_build_gip(&in, true, static_cast<uint8_t>(i), gip);
     });
     report("xbox360 + GIP series build", ns, 20000);
     EXPECT_LT(ns, 20000);

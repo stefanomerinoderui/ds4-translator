@@ -1,11 +1,12 @@
-// Unit tests for src/translate.cpp (controller types, the Xbox 360 / GIP
-// report builders) and the CRC32, battery and calibration helpers the daemon
+// Unit tests for src/translate.cpp (controller types, report parsing) and the
+// Xbox 360 / GIP builders, CRC32, battery and calibration helpers the daemon
 // shares with the kernel module (kernel/ds4t-translate.c).
 #include <gtest/gtest.h>
 
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "translate.h"
@@ -22,6 +23,27 @@ dualshock4_input_report_common neutral() {
 }
 
 int16_t le16(const uint8_t *p) { return static_cast<int16_t>(p[0] | (p[1] << 8)); }
+
+ds4t_input as_input(const dualshock4_input_report_common &c) {
+    ds4t_input in;
+    std::memset(&in, 0, sizeof(in));
+    std::memcpy(in.common, &c, sizeof(c));
+    return in;
+}
+
+void build_xbox360(const dualshock4_input_report_common &c, uint8_t out[DS4T_XBOX360_REPORT_SIZE]) {
+    const ds4t_input in = as_input(c);
+    ds4t_build_xbox360(&in, out);
+}
+
+size_t build_gip(const dualshock4_input_report_common &c, bool series, uint8_t seq,
+                 uint8_t out[DS4T_GIP_SERIES_REPORT_SIZE]) {
+    const ds4t_input in = as_input(c);
+    return ds4t_build_gip(&in, series, seq, out);
+}
+
+// xpad reads the Series pad's Share bit at (packet length - 26).
+constexpr size_t kGipSeriesShare = DS4T_GIP_SERIES_REPORT_SIZE - 26;
 
 } // namespace
 
@@ -127,49 +149,52 @@ TEST(Battery, DualSenseEncoding) {
     EXPECT_EQ(ds4t_encode_dualsense_battery(500, DS4T_BATTERY_DISCHARGING), 0x0A); // clamped to level 10
 }
 
-// --------------------------------------------------------------- Xbox helpers
+// ------------------------------------------------------- Xbox stick and d-pad
 
+// Sticks: each half of 0..255 scaled on its own to the int16 range (128 steps
+// below the centre, 127 above), Y negated to be up-positive. Full right/down
+// used to reach only 32639 (a single * 257), so a game waiting for full scale
+// never saw it.
 TEST(XboxHelpers, StickAxisScalesAndClamps) {
-    EXPECT_EQ(xbox_stick_axis(128, false), 0);
-    EXPECT_EQ(xbox_stick_axis(255, false), 32767);
-    EXPECT_EQ(xbox_stick_axis(0, false), -32768);
-    EXPECT_EQ(xbox_stick_axis(0, true), 32767);     // -(-32768), clamped
-    EXPECT_EQ(xbox_stick_axis(255, true), -32767);
+    struct Case { uint8_t x, y; int16_t want_x, want_y; };
+    const Case cases[] = {
+        {128, 128, 0, 0},
+        {255, 255, 32767, -32767},
+        {0, 0, -32768, 32767}, // Y inverted: -(-32768) clamped
+    };
+    for (const Case &c : cases) {
+        dualshock4_input_report_common in = neutral();
+        in.x = c.x;
+        in.y = c.y;
+        uint8_t out[DS4T_XBOX360_REPORT_SIZE];
+        build_xbox360(in, out);
+        EXPECT_EQ(le16(&out[6]), c.want_x) << int(c.x);
+        EXPECT_EQ(le16(&out[8]), c.want_y) << int(c.y);
+    }
 }
 
-// Full right/down (255) used to scale by 257 to 32639, so a game waiting for
-// the axis to reach full scale never saw it.
-TEST(XboxHelpers, Regression_FullDeflectionReachesFullScale) {
-    EXPECT_EQ(xbox_stick_axis(255, false), INT16_MAX);
-    EXPECT_EQ(xbox_stick_axis(0, false), INT16_MIN);
-    EXPECT_EQ(xbox_stick_axis(255, true), -INT16_MAX);
-    EXPECT_EQ(xbox_stick_axis(0, true), INT16_MAX);
-}
-
+// The d-pad bits (up 0x01, down 0x02, left 0x04, right 0x08) from the hat.
 TEST(XboxHelpers, DpadBits) {
-    EXPECT_EQ(xbox_dpad_bits(0), 0x01);        // up
-    EXPECT_EQ(xbox_dpad_bits(2), 0x08);        // right
-    EXPECT_EQ(xbox_dpad_bits(3), 0x02 | 0x08); // down-right
-    EXPECT_EQ(xbox_dpad_bits(6), 0x04);        // left
-    EXPECT_EQ(xbox_dpad_bits(8), 0);           // neutral
-    EXPECT_EQ(xbox_dpad_bits(0xFF), 0);
-}
-
-TEST(XboxHelpers, PutLe16) {
-    uint8_t out[2] = {};
-    put_le16(out, 0xABCD);
-    EXPECT_EQ(out[0], 0xCD);
-    EXPECT_EQ(out[1], 0xAB);
+    const std::pair<uint8_t, uint8_t> cases[] = {
+        {0, 0x01}, {2, 0x08}, {3, 0x02 | 0x08}, {6, 0x04}, {8, 0}, {0x0F, 0},
+    };
+    for (const auto &c : cases) {
+        dualshock4_input_report_common in = neutral();
+        in.buttons[0] = c.first;
+        uint8_t out[DS4T_XBOX360_REPORT_SIZE];
+        build_xbox360(in, out);
+        EXPECT_EQ(out[2] & 0x0F, c.second) << int(c.first);
+    }
 }
 
 // ------------------------------------------------------------- Xbox 360 report
 
 TEST(Xbox360Report, NeutralInput) {
-    uint8_t out[XBOX360_REPORT_SIZE];
-    build_xbox360_report(neutral(), out);
+    uint8_t out[DS4T_XBOX360_REPORT_SIZE];
+    build_xbox360(neutral(), out);
     EXPECT_EQ(out[0], 0x00);
     EXPECT_EQ(out[1], 0x14);
-    for (size_t i = 2; i < XBOX360_REPORT_SIZE; ++i) EXPECT_EQ(out[i], 0) << i;
+    for (size_t i = 2; i < DS4T_XBOX360_REPORT_SIZE; ++i) EXPECT_EQ(out[i], 0) << i;
 }
 
 TEST(Xbox360Report, ButtonMapping) {
@@ -185,8 +210,8 @@ TEST(Xbox360Report, ButtonMapping) {
     for (const Case &c : cases) {
         dualshock4_input_report_common in = neutral();
         in.buttons[c.byte] |= c.mask;
-        uint8_t out[XBOX360_REPORT_SIZE];
-        build_xbox360_report(in, out);
+        uint8_t out[DS4T_XBOX360_REPORT_SIZE];
+        build_xbox360(in, out);
         EXPECT_EQ(out[c.out_byte] & c.out_mask, c.out_mask) << c.name;
     }
 }
@@ -197,8 +222,8 @@ TEST(Xbox360Report, TriggersSticksAndYInversion) {
     in.rz = 17;
     in.x = 255;  // full right
     in.y = 0;    // full up on the DS4 (Y down is positive) -> positive on Xbox
-    uint8_t out[XBOX360_REPORT_SIZE];
-    build_xbox360_report(in, out);
+    uint8_t out[DS4T_XBOX360_REPORT_SIZE];
+    build_xbox360(in, out);
     EXPECT_EQ(out[4], 200);
     EXPECT_EQ(out[5], 17);
     EXPECT_EQ(le16(&out[6]), 32767);
@@ -207,25 +232,17 @@ TEST(Xbox360Report, TriggersSticksAndYInversion) {
     EXPECT_EQ(le16(&out[12]), 0);
 }
 
-TEST(Xbox360Report, DpadComesFromHatNibble) {
-    dualshock4_input_report_common in = neutral();
-    in.buttons[0] = 0x02; // right
-    uint8_t out[XBOX360_REPORT_SIZE];
-    build_xbox360_report(in, out);
-    EXPECT_EQ(out[2] & 0x0F, 0x08);
-}
-
 // ------------------------------------------------------------------ GIP report
 
 TEST(GipReport, HeaderAndSizes) {
-    uint8_t out[FFS_PACKET_MAX];
-    EXPECT_EQ(build_gip_input_report(neutral(), false, 7, out), GIP_ONE_REPORT_SIZE);
+    uint8_t out[DS4T_GIP_SERIES_REPORT_SIZE];
+    EXPECT_EQ(build_gip(neutral(), false, 7, out), size_t(DS4T_GIP_ONE_REPORT_SIZE));
     EXPECT_EQ(out[0], 0x20);
     EXPECT_EQ(out[2], 7);
-    EXPECT_EQ(out[3], GIP_ONE_REPORT_SIZE - 4);
+    EXPECT_EQ(out[3], DS4T_GIP_ONE_REPORT_SIZE - 4);
 
-    EXPECT_EQ(build_gip_input_report(neutral(), true, 9, out), GIP_SERIES_REPORT_SIZE);
-    EXPECT_EQ(out[3], GIP_SERIES_REPORT_SIZE - 4);
+    EXPECT_EQ(build_gip(neutral(), true, 9, out), size_t(DS4T_GIP_SERIES_REPORT_SIZE));
+    EXPECT_EQ(out[3], DS4T_GIP_SERIES_REPORT_SIZE - 4);
 }
 
 TEST(GipReport, ButtonsTriggersAndSticks) {
@@ -235,8 +252,8 @@ TEST(GipReport, ButtonsTriggersAndSticks) {
     in.z = 255;
     in.rz = 0;
     in.x = 0;
-    uint8_t out[FFS_PACKET_MAX];
-    build_gip_input_report(in, false, 0, out);
+    uint8_t out[DS4T_GIP_SERIES_REPORT_SIZE];
+    build_gip(in, false, 0, out);
     EXPECT_EQ(out[4] & 0x04, 0x04); // Menu
     EXPECT_EQ(out[4] & 0x10, 0x10); // A
     EXPECT_EQ(out[4] & 0x80, 0x80); // Y
@@ -249,21 +266,21 @@ TEST(GipReport, ButtonsTriggersAndSticks) {
 TEST(GipReport, TouchpadMapsToShareOnSeriesAndViewOnOne) {
     dualshock4_input_report_common in = neutral();
     in.buttons[2] |= 0x02;
-    uint8_t out[FFS_PACKET_MAX];
+    uint8_t out[DS4T_GIP_SERIES_REPORT_SIZE];
 
-    build_gip_input_report(in, false, 0, out);
+    build_gip(in, false, 0, out);
     EXPECT_EQ(out[4] & 0x08, 0x08);
 
-    build_gip_input_report(in, true, 0, out);
+    build_gip(in, true, 0, out);
     EXPECT_EQ(out[4] & 0x08, 0);
-    EXPECT_EQ(out[GIP_SERIES_SHARE_OFFSET] & 0x01, 0x01);
+    EXPECT_EQ(out[kGipSeriesShare] & 0x01, 0x01);
 }
 
 TEST(GipReport, UnusedBytesAreZeroed) {
-    uint8_t out[FFS_PACKET_MAX];
+    uint8_t out[DS4T_GIP_SERIES_REPORT_SIZE];
     std::memset(out, 0xFF, sizeof(out));
-    const size_t size = build_gip_input_report(neutral(), false, 0, out);
-    for (size_t i = 18; i < size; ++i) EXPECT_EQ(out[i], 0);
+    const size_t size = build_gip(neutral(), true, 0, out);
+    for (size_t i = 18; i < size; ++i) EXPECT_EQ(out[i], 0) << i;
 }
 
 // ------------------------------------------------------ Bluetooth basic report

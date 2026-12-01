@@ -4,7 +4,7 @@
 // here is a proof over that domain, not a sample of it.
 //
 // The expectations come from tables written from the wire-format mapping
-// (see the comments in src/translate.cpp), never from the code under test, so
+// (see the comments in src/translate.cpp and kernel/ds4t-translate.c), never from the code under test, so
 // a slip in either one shows up as a mismatch. Each loop stops at its first
 // failure and names the input that broke it.
 #include <gtest/gtest.h>
@@ -13,8 +13,61 @@
 #include <cstring>
 
 #include "translate.h"
+#include "ds4t-translate.h"
 
 namespace {
+
+// The Xbox reports are built by the kernel module's translation
+// (kernel/ds4t-translate.c), shared with the daemon; these feed it the
+// DS4 "common" struct the fixtures below are written in.
+ds4t_input as_input(const dualshock4_input_report_common& c) {
+    ds4t_input in;
+    std::memset(&in, 0, sizeof(in));
+    std::memcpy(in.common, &c, sizeof(c));
+    return in;
+}
+
+void build_xbox360_report(const dualshock4_input_report_common& c, uint8_t out[DS4T_XBOX360_REPORT_SIZE]) {
+    const ds4t_input in = as_input(c);
+    ds4t_build_xbox360(&in, out);
+}
+
+size_t build_gip_input_report(const dualshock4_input_report_common& c, bool series, uint8_t seq,
+                              uint8_t out[DS4T_GIP_SERIES_REPORT_SIZE]) {
+    const ds4t_input in = as_input(c);
+    return ds4t_build_gip(&in, series, seq, out);
+}
+
+int16_t report_le16(const uint8_t* p) { return static_cast<int16_t>(p[0] | p[1] << 8); }
+
+// One stick axis as the 360 report carries it: X plain, Y inverted.
+int16_t xbox_stick_axis(uint8_t value, bool invert) {
+    dualshock4_input_report_common c{};
+    c.x = c.y = 128;
+    c.rx = c.ry = 128;
+    c.buttons[0] = 0x08;
+    (invert ? c.y : c.x) = value;
+    uint8_t out[DS4T_XBOX360_REPORT_SIZE];
+    build_xbox360_report(c, out);
+    return report_le16(&out[invert ? 8 : 6]);
+}
+
+// The d-pad bits the 360 report carries for one DS4 hat value.
+uint8_t xbox_dpad_bits(uint8_t hat) {
+    dualshock4_input_report_common c{};
+    c.x = c.y = c.rx = c.ry = 128;
+    c.buttons[0] = hat;
+    uint8_t out[DS4T_XBOX360_REPORT_SIZE];
+    build_xbox360_report(c, out);
+    return out[2] & 0x0F;
+}
+
+constexpr size_t XBOX360_REPORT_SIZE = DS4T_XBOX360_REPORT_SIZE;
+constexpr size_t GIP_ONE_REPORT_SIZE = DS4T_GIP_ONE_REPORT_SIZE;
+constexpr size_t GIP_SERIES_REPORT_SIZE = DS4T_GIP_SERIES_REPORT_SIZE;
+constexpr size_t GIP_PACKET_MAX = DS4T_GIP_SERIES_REPORT_SIZE;
+// xpad reads the Series pad's Share bit at (packet length - 26).
+constexpr size_t GIP_SERIES_SHARE_OFFSET = DS4T_GIP_SERIES_REPORT_SIZE - 26;
 
 // Xbox d-pad bits, the same on the 360 and GIP wire formats.
 constexpr uint8_t kUp = 0x01, kDown = 0x02, kLeft = 0x04, kRight = 0x08;
@@ -158,8 +211,9 @@ TEST(ExhaustiveXboxHelpers, StickAxisEveryValue) {
 
 // -------------------------------------------------------------------- d-pad
 
+// The hat is the low nibble of the DS4's first button byte: 16 values.
 TEST(ExhaustiveXboxHelpers, DpadEveryHat) {
-    for (int hat = 0; hat <= 255; ++hat) {
+    for (int hat = 0; hat <= 15; ++hat) {
         const uint8_t bits = xbox_dpad_bits(static_cast<uint8_t>(hat));
         ASSERT_EQ(bits, expected_dpad(static_cast<uint8_t>(hat))) << "hat " << hat;
         ASSERT_EQ(bits & ~(kUp | kDown | kLeft | kRight), 0) << "hat " << hat;
@@ -206,11 +260,11 @@ TEST(ExhaustiveGipReport, EveryButtonComboMapsBitForBit) {
     for (bool series : {false, true}) {
         dualshock4_input_report_common c = analogue_fixture();
         const size_t size = series ? GIP_SERIES_REPORT_SIZE : GIP_ONE_REPORT_SIZE;
-        uint8_t reference[FFS_PACKET_MAX];
+        uint8_t reference[GIP_PACKET_MAX];
         ASSERT_EQ(build_gip_input_report(c, series, 0, reference), size);
 
-        uint8_t out[FFS_PACKET_MAX];
-        uint8_t want[FFS_PACKET_MAX];
+        uint8_t out[GIP_PACKET_MAX];
+        uint8_t want[GIP_PACKET_MAX];
         for_each_button_combo([&](uint32_t b) {
             set_buttons(c, b);
             const auto seq = static_cast<uint8_t>(b * 7);
