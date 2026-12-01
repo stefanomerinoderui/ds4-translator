@@ -132,9 +132,12 @@ static bool write_file_str(const char *path, const char *content) {
     }
     size_t len = strlen(content);
     ssize_t written = write(fd, content, len);
+    int write_errno = errno;
     close(fd);
     if (written != (ssize_t)len) {
-        (void)fprintf(stderr, "Short write to %s\n", path);
+        errno = write_errno;
+        if (written < 0) perror(path);
+        else (void)fprintf(stderr, "Short write to %s\n", path);
         return false;
     }
     return true;
@@ -150,8 +153,27 @@ static bool make_dir(const char *path) {
     return false;
 }
 
+// Takes the gadget off its UDC, if it is on one. FunctionFS unbinds it by
+// itself once ep0 is closed, and a leftover gadget directory may never have
+// been bound: writing "" then fails (ENODEV), so an unbound or missing
+// gadget is left alone rather than reported.
+static void unbind_udc(void) {
+    char bound[64] = {0};
+    int fd = open(GADGET_DIR "/UDC", O_RDONLY);
+    if (fd < 0) {
+        if (errno != ENOENT) perror(GADGET_DIR "/UDC");
+        return;
+    }
+    ssize_t n = read(fd, bound, sizeof(bound) - 1);
+    close(fd);
+    if (n <= 0 || bound[0] == '\n') return;
+    fd = open(GADGET_DIR "/UDC", O_WRONLY);
+    if (fd < 0 || write(fd, "\n", 1) != 1) perror("unbind " GADGET_DIR "/UDC");
+    if (fd >= 0) close(fd);
+}
+
 static void teardown_gadget_dir(void) {
-    write_file_str(GADGET_DIR "/UDC", "");
+    unbind_udc();
     umount(MOUNT_POINT);
     rmdir(MOUNT_POINT);
     unlink(GADGET_DIR "/configs/c.1/" FUNCTION_NAME);
@@ -870,6 +892,9 @@ void functionfs_close(struct FunctionFSDevice *dev) {
         interrupt_and_join(dev->ep0_thread);
         dev->ep0_thread_spawned = false;
     }
+    // Off the UDC while the function is still there, so the host sees the
+    // device unplugged before its endpoints go.
+    unbind_udc();
     release_endpoints(dev);
     teardown_gadget_dir();
 }

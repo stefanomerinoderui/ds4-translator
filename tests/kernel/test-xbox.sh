@@ -325,6 +325,10 @@ rumble_mark=$(wc -l <"/tmp/fake-pad.$MAC_PAD.log")
 check "and passes a game's rumble to the physical pad" \
     daemon_rumble_reaches_pad "Microsoft Xbox Series S|X Controller" 254
 check "still without a fallback" bash -c "! grep -q 'Falling back' /tmp/daemon.log"
+# Taking the functionfs gadget down and setting one up again: nothing to
+# report (it used to unbind a gadget FunctionFS had already unbound).
+check "switching backends logs no gadget error" \
+    bash -c "! grep -E 'Short write|/UDC: ' /tmp/daemon.log"
 
 kill -KILL "$daemon_pid"
 wait "$daemon_pid" 2>/dev/null
