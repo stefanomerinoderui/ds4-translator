@@ -364,6 +364,11 @@ access, by design. This is already true of the `unlink` method.
   desktop.
 - **Disconnect torture:** unplug and Bluetooth-drop the pad while the
   daemon is blocked in `read()`, `write()` and each `ioctl()`.
+- **Bounded proofs:** the report translation in `ds4t-translate.c` is
+  proved free of out-of-bounds accesses with CBMC for every input up to
+  bounds above every offset it reads (`make test-cbmc`, see
+  [Bounded Proofs](technical-details.md#bounded-proofs-cbmc)), and fuzzed
+  with libFuzzer (`make test-fuzz`).
 - **CI:** build against the headers of the current stable, the current
   LTS, and the CachyOS kernel in the existing GitHub workflow; `checkpatch.pl
   --strict` and `sparse` as the linters.

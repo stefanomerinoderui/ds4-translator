@@ -91,6 +91,31 @@ jobs:
           name: fuzz-crashes
           path: build/tests/fuzz-crashes/
 
+  # CBMC bounded proofs of the kernel module's report translation
+  # (tests/cbmc): memory safety for every input up to the stated bounds.
+  formal:
+    needs: smoke-sanity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # The Makefile checks its build dependencies for every target.
+      - uses: ./.github/actions/setup-deps
+      - name: Install CBMC
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cbmc
+          cbmc --version
+      - name: Bounded proofs of kernel/ds4t-translate.c
+        run: make test-cbmc
+      - name: Upload CBMC logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cbmc-logs
+          path: build/tests/cbmc/*.log
+
   # Toolchain / distro compatibility.
   compatibility:
     needs: smoke-sanity

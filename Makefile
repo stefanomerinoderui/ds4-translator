@@ -521,16 +521,23 @@ $(PERF_TEST_BIN): tests/perf/bench_protocol.cpp src/ipc-client.cpp src/translate
 test-perf: $(PERF_TEST_BIN)
 	$(PERF_TEST_BIN) $(GTEST_ARGS)
 
-# libFuzzer over the text parsers and the uevent reader (needs clang).
-# FUZZ_SECONDS bounds each target; crashing inputs are left in
-# $(TEST_BUILD_DIR)/fuzz-crashes.
+# libFuzzer over the text parsers, the uevent reader and the kernel module's
+# binary report translation (needs clang). FUZZ_SECONDS bounds each target;
+# crashing inputs are left in $(TEST_BUILD_DIR)/fuzz-crashes.
 FUZZ_SECONDS ?= 30
-FUZZ_TARGETS = parsers uevent
+FUZZ_TARGETS = parsers uevent kernel_translate
 FUZZ_LIB_SRC = src/ipc-client.cpp src/hid-unbind-detect.cpp tests/stubs/hid_driver_sysfs_stub.cpp
-$(TEST_BUILD_DIR)/fuzz-%: tests/fuzz/fuzz_%.cpp $(FUZZ_LIB_SRC) $(wildcard src/*.h)
+FUZZ_SANITIZE = -fsanitize=address,undefined -fno-sanitize-recover=undefined
+# ds4t-translate.c is C, so it is built on its own with coverage
+# instrumentation (fuzzer-no-link) and linked into every target.
+KTRANSLATE_OBJ_FUZZ = $(TEST_BUILD_DIR)/ds4t-translate-fuzz.o
+$(KTRANSLATE_OBJ_FUZZ): $(KTRANSLATE_SRC) kernel/ds4t-translate.h
 	@mkdir -p $(TEST_BUILD_DIR)
-	clang++ -g -O1 -std=c++17 -Isrc -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
-	    -o $@ $< $(FUZZ_LIB_SRC)
+	clang -g -O1 -fsanitize=fuzzer-no-link $(FUZZ_SANITIZE) -c -o $@ $<
+$(TEST_BUILD_DIR)/fuzz-%: tests/fuzz/fuzz_%.cpp $(FUZZ_LIB_SRC) $(KTRANSLATE_OBJ_FUZZ) $(wildcard src/*.h)
+	@mkdir -p $(TEST_BUILD_DIR)
+	clang++ -g -O1 -std=c++17 -Isrc -Ikernel -fsanitize=fuzzer $(FUZZ_SANITIZE) \
+	    -o $@ $< $(FUZZ_LIB_SRC) $(KTRANSLATE_OBJ_FUZZ)
 
 test-fuzz: $(addprefix $(TEST_BUILD_DIR)/fuzz-,$(FUZZ_TARGETS))
 	@mkdir -p $(TEST_BUILD_DIR)/fuzz-crashes
@@ -554,6 +561,15 @@ $(TSAN_UNIT_BIN): $(UNIT_TEST_SRC) tests/component/test_ipc_transport.cpp $(UNIT
 test-tsan: $(TSAN_UNIT_BIN) $(USB_TEST_BIN)-tsan
 	$(TSAN_UNIT_BIN) $(GTEST_ARGS)
 	$(USB_TEST_BIN)-tsan $(GTEST_ARGS)
+
+# CBMC bounded proofs of kernel/ds4t-translate.c (tests/cbmc): memory safety
+# for every input up to the stated bounds, plus functional properties. Needs
+# cbmc, goto-cc and goto-instrument; not part of `make test` for that reason.
+# Narrow the run with CBMC_PROOFS='crc32 merge_output_spec'.
+CBMC_PROOFS ?= $(patsubst tests/cbmc/proof_%.c,%,$(wildcard tests/cbmc/proof_*.c))
+test-cbmc:
+	@command -v cbmc >/dev/null || { echo "test-cbmc: cbmc not found" >&2; exit 1; }
+	CBMC_OUT=$(abspath $(TEST_BUILD_DIR))/cbmc tests/cbmc/run.sh $(CBMC_PROOFS)
 
 # Hardening flags, systemd unit, udev rules, workflows, shell scripts, secrets.
 # clang-tidy over the daemon, the way .github/workflows/lint.yml runs it: the
@@ -614,4 +630,4 @@ uninstall-cli:
 .PHONY: all debug clean install install-cli stage-cli uninstall uninstall-cli \
         ui install-ui stage-ui uninstall-ui install-ui-user uninstall-ui-user arch-pkg arch-repo \
         kernel kernel-check kernel-lint kernel-test kernel-test-debug stage-dkms tidy lint \
-        test test-unit test-perf test-fuzz test-component test-smoke test-completion test-integration test-sanitize test-tsan test-security-static test-hwtest
+        test test-unit test-perf test-fuzz test-component test-smoke test-completion test-integration test-sanitize test-tsan test-cbmc test-security-static test-hwtest

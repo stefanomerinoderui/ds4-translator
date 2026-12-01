@@ -186,16 +186,27 @@ int ds4t_parse_input(const u8 *report, size_t len, struct ds4t_input *in)
 	return 0;
 }
 
+/*
+ * num_touch clamped to the slots ds4t_input has. ds4t_parse_input already
+ * clamps it, but the builders are exported and must not index past touch[]
+ * for a caller that filled the struct itself.
+ */
+static u8 touch_count(const struct ds4t_input *in)
+{
+	return in->num_touch > DS4T_MAX_TOUCH ? DS4T_MAX_TOUCH : in->num_touch;
+}
+
 void ds4t_build_ds4(const struct ds4t_input *in, bool real_battery,
 		    u8 out[DS4T_VIRT_REPORT_SIZE])
 {
 	unsigned int i;
-	u8 num = in->num_touch > USB_MAX_TOUCH ? USB_MAX_TOUCH : in->num_touch;
+	u8 total = touch_count(in);
+	u8 num = total > USB_MAX_TOUCH ? USB_MAX_TOUCH : total;
 	/*
 	 * A Bluetooth report can carry one packet more than USB has room for:
 	 * keep the newest ones, as the daemon does.
 	 */
-	u8 first = in->num_touch - num;
+	u8 first = total - num;
 
 	memset(out, 0, DS4T_VIRT_REPORT_SIZE);
 	out[0] = DS4T_USB_INPUT_ID;
@@ -222,6 +233,7 @@ void ds4t_build_dualsense(const struct ds4t_input *in, u8 seq,
 {
 	const u8 *c = in->common;
 	u8 *p = out;	/* out[0] is the report ID, fields are 1-based */
+	u8 num = touch_count(in);
 
 	memset(out, 0, DS4T_VIRT_REPORT_SIZE);
 	out[0] = DS4T_USB_INPUT_ID;
@@ -242,9 +254,9 @@ void ds4t_build_dualsense(const struct ds4t_input *in, u8 seq,
 	p[DS5_TIMESTAMP + 0] = c[C_TIMESTAMP + 0];
 	p[DS5_TIMESTAMP + 1] = c[C_TIMESTAMP + 1];
 
-	if (in->num_touch > 0) {
+	if (num > 0) {
 		/* Newest report of the batch: the older ones are the same fingers. */
-		const u8 *t = in->touch[in->num_touch - 1];
+		const u8 *t = in->touch[num - 1];
 
 		memcpy(p + DS5_POINTS, t + TOUCH_POINT_OFF,
 		       2 * TOUCH_POINT_SIZE);

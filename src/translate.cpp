@@ -77,11 +77,16 @@ bool parse_emulated_type(const std::string& val, ControllerType& out) {
 // "common" struct, so physical passthrough and the standalone synthetic input
 // use the same translation. The d-pad bits (up 0x01, down 0x02, left 0x04,
 // right 0x08) are identical on every Xbox wire format.
+//
+// DS4 sticks are 0..255 with 128 centred, so the two halves are unequal:
+// 128 steps below the centre, 127 above. Each half is scaled on its own so
+// both full deflections reach the ends of the int16 range (0 -> -32768,
+// 255 -> 32767); a single *257 left full right/down at 32639.
 int16_t xbox_stick_axis(uint8_t value, bool invert) {
-    int32_t v = (int32_t(value) - 128) * 257;
+    const int32_t offset = int32_t(value) - 128;
+    int32_t v = offset < 0 ? offset * 256 : offset * 32767 / 127;
     if (invert) v = -v;
-    if (v > 32767) v = 32767;
-    if (v < -32768) v = -32768;
+    if (v > 32767) v = 32767; // only inverted full left/up: -(-32768)
     return (int16_t)v;
 }
 

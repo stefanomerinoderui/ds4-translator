@@ -118,6 +118,30 @@ TEST(KernelTranslate, Ds4BuildKeepsTheNewestThreeTouchPackets) {
     }
 }
 
+// Found by the CBMC proof (tests/cbmc/proof_build_virtual_reports.c): a
+// touch count past the four slots made both builders index past touch[].
+// ds4t_parse_input clamps it, but the builders are exported, so they clamp too
+// and build the same report as for four packets.
+TEST(KernelTranslate, Regression_BuildersClampTheTouchCount) {
+    ds4t_input k{};
+    for (uint8_t i = 0; i < DS4T_MAX_TOUCH; ++i) {
+        for (uint8_t j = 0; j < DS4T_TOUCH_SIZE; ++j) k.touch[i][j] = uint8_t(i * 16 + j + 1);
+    }
+    k.num_touch = DS4T_MAX_TOUCH;
+    uint8_t ds4_ref[DS4T_VIRT_REPORT_SIZE], ds5_ref[DS4T_VIRT_REPORT_SIZE];
+    ds4t_build_ds4(&k, true, ds4_ref);
+    ds4t_build_dualsense(&k, 0, true, ds5_ref);
+
+    for (uint8_t count : {uint8_t(DS4T_MAX_TOUCH + 1), uint8_t(0xFF)}) {
+        k.num_touch = count;
+        uint8_t out[DS4T_VIRT_REPORT_SIZE];
+        ds4t_build_ds4(&k, true, out);
+        EXPECT_EQ(0, std::memcmp(out, ds4_ref, sizeof(out))) << "num_touch=" << int(count);
+        ds4t_build_dualsense(&k, 0, true, out);
+        EXPECT_EQ(0, std::memcmp(out, ds5_ref, sizeof(out))) << "num_touch=" << int(count);
+    }
+}
+
 TEST(KernelTranslate, CalibrationCrcIsChecked) {
     std::vector<uint8_t> bt(41);
     bt[0] = 0x05;
