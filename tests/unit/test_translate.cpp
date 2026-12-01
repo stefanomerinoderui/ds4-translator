@@ -3,6 +3,7 @@
 // shares with the kernel module (kernel/ds4t-translate.c).
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -130,10 +131,19 @@ TEST(Battery, DualSenseEncoding) {
 
 TEST(XboxHelpers, StickAxisScalesAndClamps) {
     EXPECT_EQ(xbox_stick_axis(128, false), 0);
-    EXPECT_EQ(xbox_stick_axis(255, false), 32639);
-    EXPECT_EQ(xbox_stick_axis(0, false), -32768);   // -128*257 = -32896, clamped
-    EXPECT_EQ(xbox_stick_axis(0, true), 32767);     // inverted and clamped
-    EXPECT_EQ(xbox_stick_axis(255, true), -32639);
+    EXPECT_EQ(xbox_stick_axis(255, false), 32767);
+    EXPECT_EQ(xbox_stick_axis(0, false), -32768);
+    EXPECT_EQ(xbox_stick_axis(0, true), 32767);     // -(-32768), clamped
+    EXPECT_EQ(xbox_stick_axis(255, true), -32767);
+}
+
+// Full right/down (255) used to scale by 257 to 32639, so a game waiting for
+// the axis to reach full scale never saw it.
+TEST(XboxHelpers, Regression_FullDeflectionReachesFullScale) {
+    EXPECT_EQ(xbox_stick_axis(255, false), INT16_MAX);
+    EXPECT_EQ(xbox_stick_axis(0, false), INT16_MIN);
+    EXPECT_EQ(xbox_stick_axis(255, true), -INT16_MAX);
+    EXPECT_EQ(xbox_stick_axis(0, true), INT16_MAX);
 }
 
 TEST(XboxHelpers, DpadBits) {
@@ -191,7 +201,7 @@ TEST(Xbox360Report, TriggersSticksAndYInversion) {
     build_xbox360_report(in, out);
     EXPECT_EQ(out[4], 200);
     EXPECT_EQ(out[5], 17);
-    EXPECT_EQ(le16(&out[6]), 32639);
+    EXPECT_EQ(le16(&out[6]), 32767);
     EXPECT_EQ(le16(&out[8]), 32767);
     EXPECT_EQ(le16(&out[10]), 0);
     EXPECT_EQ(le16(&out[12]), 0);
