@@ -57,7 +57,7 @@ fi
 # On a debug kernel (KERNEL_DIR), one boot per suite: lockdep turns itself
 # off after its first report, which would leave the suites after it unchecked.
 rc=0
-for suite in binder virtual hotswap gadget faults; do
+for suite in binder virtual hotswap gadget xbox faults; do
     echo "=== $suite"
     vng --run "$KERNEL_DIR" --append "$APPEND" --user root --exec "$SUITES $suite" || rc=1
 done

@@ -122,10 +122,11 @@ static int hid_id_by_mac(const char *mac, char *out, size_t size)
 	return found;
 }
 
-// The event node of the virtual pad's gamepad, found by its device name.
-static int open_event_node(char *path, size_t size)
+// The event node of the virtual pad's gamepad, found by its device name,
+// waiting up to `seconds` for it to appear.
+static int open_event_node(char *path, size_t size, int seconds)
 {
-	for (int attempt = 0; attempt < 100; attempt++) {
+	for (int attempt = 0; attempt < seconds * 10; attempt++) {
 		for (int n = 0; n < 64; n++) {
 			char name[128] = "";
 			int fd;
@@ -489,7 +490,11 @@ int main(int argc, char **argv)
 	signal(SIGTERM, on_signal);
 
 	if (observe) {
-		ev = open_event_node(path, sizeof(path));
+		// A pad being recreated (a type change) can take longer than 10 s
+		// to probe on a debug kernel: wait for it as long as --hold says,
+		// then sample for --hold as well. The test stops reading at the
+		// first state it wants, so the longer worst case costs nothing.
+		ev = open_event_node(path, sizeof(path), hold > 10 ? hold : 10);
 		if (ev < 0) {
 			printf("no event node called %s\n", g_event_name);
 			return 1;
@@ -555,7 +560,7 @@ int main(int argc, char **argv)
 	}
 	printf("created following=%s\n", cfg.hid_id[0] ? cfg.hid_id : "-");
 
-	ev = open_event_node(path, sizeof(path));
+	ev = open_event_node(path, sizeof(path), 10);
 	if (ev < 0) {
 		printf("no event node for the virtual pad\n");
 		return 1;
