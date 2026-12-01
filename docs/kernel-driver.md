@@ -574,6 +574,13 @@ access, by design. This is already true of the `unlink` method.
   with the `driver` hide method, over Bluetooth (`bluetoothd`'s `uhid`
   session) and USB. That covers probe, the calibration read, output pacing,
   the games above, and a real Bluetooth-to-USB switch through the module.
+  Rumble and LED to a pad on USB were dropped until 2026-12-01: the module
+  built the output report in a stack buffer, which usbhid hands to the host
+  controller for DMA, and the USB core refuses stack memory ("transfer
+  buffer is on stack", a WARN, the report lost). Bluetooth was unaffected
+  (`uhid` copies the report), and so was every VM suite, since all their
+  pads are `uhid` and `dummy_hcd` does no DMA; only a real pad on a real
+  host controller shows it. The buffer now lives in the virtual pad.
   Not yet seen: dropping the link under load. Once, after hours idle on
   Bluetooth, plugging the cable did not switch to USB, because the PC never
   enumerated the pad on USB at all (no USB event in the kernel log). That

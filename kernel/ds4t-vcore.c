@@ -279,7 +279,6 @@ static void ds4t_virt_output_workfn(struct work_struct *work)
 					      struct ds4t_virtual, output_work);
 	struct ds4t_pad *pad;
 	struct ds4t_output out;
-	u8 buf[DS4T_PAD_OUTPUT_MAX];
 	size_t len;
 
 	spin_lock_irq(&v->lock);
@@ -295,8 +294,8 @@ static void ds4t_virt_output_workfn(struct work_struct *work)
 	down_read(&pad->exist_lock);
 	if (pad->exist) {
 		len = ds4t_build_pad_output(pad->hdev->bus == BUS_BLUETOOTH,
-					    &out, buf);
-		hid_hw_output_report(pad->hdev, buf, len);
+					    &out, v->pad_out);
+		hid_hw_output_report(pad->hdev, v->pad_out, len);
 	}
 	up_read(&pad->exist_lock);
 	ds4t_pad_put(pad);

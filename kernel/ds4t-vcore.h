@@ -96,6 +96,14 @@ struct ds4t_virtual {
 	unsigned long last_sent;
 	struct delayed_work output_work;
 	struct work_struct fcache_work;
+	/*
+	 * The report output_work sends, which only it touches. Not on the
+	 * stack: usbhid hands it to the host controller for DMA, which
+	 * refuses stack memory (a WARN, and the report is dropped; uhid,
+	 * every pad in the VM tests, copies it instead). Aligned so it
+	 * shares no cache line with the fields above.
+	 */
+	u8 pad_out[DS4T_PAD_OUTPUT_MAX] __aligned(ARCH_DMA_MINALIGN);
 };
 
 /* The Xbox pads: vendor-class USB devices that xpad binds, not HID. */
