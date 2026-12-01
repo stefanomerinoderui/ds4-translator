@@ -66,9 +66,9 @@
     "semantic_hash": "d9fc64b3835c61aa621af4dda39e3be5"
   },
   "src/functionfs-backend.c": {
-    "mtime": 1796087425.9024236,
-    "seen": 1796088730.5345764,
-    "ast_hash": "c0e79d2752267723163f59297ae73562",
+    "mtime": 1796103610.7002127,
+    "seen": 1796104455.8743322,
+    "ast_hash": "0b5301825e6a6153fa719d31a204cceb",
     "semantic_hash": ""
   },
   "src/functionfs-backend.h": {
@@ -984,9 +984,9 @@
     "semantic_hash": ""
   },
   "tests/kernel/test-xbox.sh": {
-    "mtime": 1796102171.6007156,
-    "seen": 1796102824.581298,
-    "ast_hash": "3acd973e98d2a8312a1b447c4efddd13",
+    "mtime": 1796103523.7395704,
+    "seen": 1796104455.8744826,
+    "ast_hash": "3f251b750693ac63c6005349b0b92884",
     "semantic_hash": ""
   },
   "docs/technical-details.md": {
