@@ -521,16 +521,23 @@ $(PERF_TEST_BIN): tests/perf/bench_protocol.cpp src/ipc-client.cpp src/translate
 test-perf: $(PERF_TEST_BIN)
 	$(PERF_TEST_BIN) $(GTEST_ARGS)
 
-# libFuzzer over the text parsers and the uevent reader (needs clang).
-# FUZZ_SECONDS bounds each target; crashing inputs are left in
-# $(TEST_BUILD_DIR)/fuzz-crashes.
+# libFuzzer over the text parsers, the uevent reader and the kernel module's
+# binary report translation (needs clang). FUZZ_SECONDS bounds each target;
+# crashing inputs are left in $(TEST_BUILD_DIR)/fuzz-crashes.
 FUZZ_SECONDS ?= 30
-FUZZ_TARGETS = parsers uevent
+FUZZ_TARGETS = parsers uevent kernel_translate
 FUZZ_LIB_SRC = src/ipc-client.cpp src/hid-unbind-detect.cpp tests/stubs/hid_driver_sysfs_stub.cpp
-$(TEST_BUILD_DIR)/fuzz-%: tests/fuzz/fuzz_%.cpp $(FUZZ_LIB_SRC) $(wildcard src/*.h)
+FUZZ_SANITIZE = -fsanitize=address,undefined -fno-sanitize-recover=undefined
+# ds4t-translate.c is C, so it is built on its own with coverage
+# instrumentation (fuzzer-no-link) and linked into every target.
+KTRANSLATE_OBJ_FUZZ = $(TEST_BUILD_DIR)/ds4t-translate-fuzz.o
+$(KTRANSLATE_OBJ_FUZZ): $(KTRANSLATE_SRC) kernel/ds4t-translate.h
 	@mkdir -p $(TEST_BUILD_DIR)
-	clang++ -g -O1 -std=c++17 -Isrc -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
-	    -o $@ $< $(FUZZ_LIB_SRC)
+	clang -g -O1 -fsanitize=fuzzer-no-link $(FUZZ_SANITIZE) -c -o $@ $<
+$(TEST_BUILD_DIR)/fuzz-%: tests/fuzz/fuzz_%.cpp $(FUZZ_LIB_SRC) $(KTRANSLATE_OBJ_FUZZ) $(wildcard src/*.h)
+	@mkdir -p $(TEST_BUILD_DIR)
+	clang++ -g -O1 -std=c++17 -Isrc -Ikernel -fsanitize=fuzzer $(FUZZ_SANITIZE) \
+	    -o $@ $< $(FUZZ_LIB_SRC) $(KTRANSLATE_OBJ_FUZZ)
 
 test-fuzz: $(addprefix $(TEST_BUILD_DIR)/fuzz-,$(FUZZ_TARGETS))
 	@mkdir -p $(TEST_BUILD_DIR)/fuzz-crashes

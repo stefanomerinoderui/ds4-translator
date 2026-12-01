@@ -152,7 +152,7 @@ make test-completion       # bash/fish/zsh tab-completion of ds4-ctl (tests/comp
 make test-integration      # real daemon + ds4-ctl on a scratch dir (tests/integration)
 make test-sanitize         # unit + USB transport suites under ASan + UBSan
 make test-perf             # per-report hot-path time budgets (tests/perf)
-make test-fuzz             # libFuzzer over text parsers and uevent reader, needs clang (FUZZ_SECONDS=30)
+make test-fuzz             # libFuzzer over text parsers, uevent reader and kernel report translation, needs clang (FUZZ_SECONDS=30)
 make test-tsan             # unit + transport suites under ThreadSanitizer
 make test-security-static  # hardening flags, systemd unit, udev rules, workflows, shellcheck
 make test-hwtest           # hardware-test runner's own tests (Python, tools/hwtest)

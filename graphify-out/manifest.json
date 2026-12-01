@@ -984,15 +984,21 @@
     "semantic_hash": ""
   },
   "docs/technical-details.md": {
-    "mtime": 1796085879.6272588,
-    "seen": 1796085967.4252381,
-    "ast_hash": "756529f84d8eddfd32c07d7a2345294c",
+    "mtime": 1796086189.2209456,
+    "seen": 1796086209.5657709,
+    "ast_hash": "e585d59be4813ed4e6bb5e234c63e4e7",
     "semantic_hash": ""
   },
   "tests/unit/test_translate_exhaustive.cpp": {
     "mtime": 1796085523.2688448,
     "seen": 1796085967.425126,
     "ast_hash": "fe79a51f690a326bd57b2f32005a62c3",
+    "semantic_hash": ""
+  },
+  "tests/fuzz/fuzz_kernel_translate.cpp": {
+    "mtime": 1796086000.9118657,
+    "seen": 1796086209.565639,
+    "ast_hash": "e5ac8ea7204ec19eb04b8733ba218b1b",
     "semantic_hash": ""
   }
 }
