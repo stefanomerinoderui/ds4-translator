@@ -9,7 +9,7 @@
 //                 [--touchpad-click] [--guide N]
 //                 [--rumble] [--hidraw-rumble usb|bt] [--features ID,..]
 //                 [--usb] [--fail-nth N] [--stress SECONDS] [--hold SECONDS]
-//   virtual-check --observe --name NAME [--hold SECONDS] [--watch]
+//   virtual-check --observe --name NAME [--hold SECONDS] [--watch] [--rumble]
 //
 // With --observe it touches nothing: it only reads the state of the gamepad
 // called NAME (a virtual pad someone else made, such as the daemon). With
@@ -500,6 +500,8 @@ int main(int argc, char **argv)
 			return 1;
 		}
 		printf("evdev found\n");
+		if (do_rumble)
+			printf("rumble %s\n", rumble(ev) ? "failed" : "sent");
 		fflush(stdout);
 		if (watch)
 			return watch_x(ev, hold);
@@ -635,6 +637,6 @@ usage:
 	fprintf(stderr, "usage: virtual-check --type 1..5 --mac MAC [--pad-mac MAC] "
 			"[--inject [--touchpad-click] [--guide N]] [--rumble] [--hidraw-rumble usb|bt] [--features ID,..] [--usb] "
 			"[--stress S] [--hold S]\n"
-			"       virtual-check --observe --name NAME [--hold S] [--watch]\n");
+			"       virtual-check --observe --name NAME [--hold S] [--watch] [--rumble]\n");
 	return 2;
 }

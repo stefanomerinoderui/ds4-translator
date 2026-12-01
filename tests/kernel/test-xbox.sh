@@ -300,6 +300,13 @@ check "the daemon asked the module for the Xbox 360 pad" \
 check "xpad binds the module's gadget" xpad_bound
 check "the daemon's pad shows the physical pad's state" daemon_pad_shows "$FIXED_STATE"
 check "the daemon did not fall back" bash -c "! grep -q 'Falling back' /tmp/daemon.log"
+# A game's rumble on the daemon's pad: the module sends it to the physical pad.
+rumble_mark=$(wc -l <"/tmp/fake-pad.$MAC_PAD.log")
+daemon_rumble_reaches_pad() { # [xpad name] [motor_left]
+    "$VCHECK" --observe --name "${1:-$XBOX_NAME}" --rumble --hold 2 >/dev/null 2>&1
+    tail -n "+$((rumble_mark + 1))" "/tmp/fake-pad.$MAC_PAD.log" | grep -q "motor_left=${2:-255}"
+}
+check "a game's rumble on the daemon's pad reaches the physical pad" daemon_rumble_reaches_pad
 check "status names the backend" bash -c "'$DS4CTL' status | grep -q '^Xbox Backend: kernel-usb'"
 
 "$DS4CTL" set-backend xbox functionfs >/tmp/ctl.log 2>&1
@@ -314,6 +321,9 @@ check "set-type xboxseries brings up the module's Series X|S pad" \
     wait_daemon_log 1 'Xbox Series X|S Controller created by the kernel module'
 check "which shows the physical pad's state" \
     daemon_pad_shows "$GIP_FIXED_STATE" "Microsoft Xbox Series S|X Controller"
+rumble_mark=$(wc -l <"/tmp/fake-pad.$MAC_PAD.log")
+check "and passes a game's rumble to the physical pad" \
+    daemon_rumble_reaches_pad "Microsoft Xbox Series S|X Controller" 254
 check "still without a fallback" bash -c "! grep -q 'Falling back' /tmp/daemon.log"
 
 kill -KILL "$daemon_pid"
