@@ -31,3 +31,6 @@ kernel/.*.d
 kernel/Module.symvers
 kernel/modules.order
 kernel/.tmp_versions/
+
+# Per-checkout make settings (see .env.example)
+.env
