@@ -74,12 +74,31 @@ unpinned() {
     ! grep -hE '^\s*-?\s*uses:\s+[^.[:space:]]' $workflow_files | grep -vE '@[0-9a-f]{40}(\s|$)' | grep -q .
 }
 require "every workflow action is pinned to a commit SHA" unpinned
-require "bpftool download is checksum-verified" \
-    bash -c "grep -q 'sha256sum -c' .github/actions/setup-deps/action.yml"
+# The download lives in tools/ci/install-bpftool.sh, which setup-deps and the
+# packaging containers call; nothing else may fetch bpftool on its own.
+# shellcheck disable=SC2317,SC2329 # run by name through require, not called directly (SC2317 before shellcheck 0.10)
+bpftool_verified() {
+    grep -q 'sha256sum -c' tools/ci/install-bpftool.sh &&
+        grep -q 'tools/ci/install-bpftool.sh' .github/actions/setup-deps/action.yml &&
+        ! grep -rlE 'libbpf/bpftool/releases' .github tools --exclude=install-bpftool.sh | grep -q .
+}
+require "bpftool download is checksum-verified" bpftool_verified
 require "every workflow declares permissions:" \
     bash -c "for f in .github/workflows/*.yml; do grep -q '^permissions:' \$f || exit 1; done"
-require "the signing key is not available to the build step" \
-    bash -c "! awk '/name: Build packages\$/,/name: Sign packages/' .github/workflows/release.yml | grep -q ARCH_GPG_PRIVATE_KEY"
+# No workflow step that runs a package build (the project's own build
+# scripts) may see the signing key: signing happens in separate steps.
+# shellcheck disable=SC2317,SC2329 # run by name through require, not called directly (SC2317 before shellcheck 0.10)
+signing_key_isolated() {
+    # shellcheck disable=SC2086 # word splitting of the file list is intended
+    awk '
+        function check() { if (key && build) bad = 1; key = 0; build = 0 }
+        FNR == 1 || /^[[:space:]]*- (name|uses|run):/ { check() }
+        /GPG_PRIVATE_KEY/ { key = 1 }
+        /make (arch|deb|rpm)-pkg/ { build = 1 }
+        END { check(); exit bad }
+    ' $workflow_files
+}
+require "the signing key is not available to the build step" signing_key_isolated
 
 if have actionlint; then
     if actionlint; then pass "actionlint: workflows are well-formed"; else fail "actionlint: workflows are well-formed"; fi
