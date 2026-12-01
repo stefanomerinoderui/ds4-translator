@@ -66,9 +66,9 @@
     "semantic_hash": "d9fc64b3835c61aa621af4dda39e3be5"
   },
   "src/functionfs-backend.c": {
-    "mtime": 1796041136.5873127,
-    "seen": 1796041243.4539945,
-    "ast_hash": "2de21f353f28846a4ae5691029267546",
+    "mtime": 1796087425.9024236,
+    "seen": 1796088730.5345764,
+    "ast_hash": "c0e79d2752267723163f59297ae73562",
     "semantic_hash": ""
   },
   "src/functionfs-backend.h": {
@@ -144,9 +144,9 @@
     "semantic_hash": ""
   },
   "src/main.cpp": {
-    "mtime": 1796074363.7653594,
-    "seen": 1796075725.1008549,
-    "ast_hash": "c62f6a0e698377cd16418b7cfb712ec9",
+    "mtime": 1796087425.8856528,
+    "seen": 1796088730.534646,
+    "ast_hash": "94c3bed5a680075d69ac369f1ac59859",
     "semantic_hash": ""
   },
   "src/paths.h": {
@@ -156,15 +156,15 @@
     "semantic_hash": ""
   },
   "src/translate.cpp": {
-    "mtime": 1796041136.5903127,
-    "seen": 1796041243.4540632,
-    "ast_hash": "cce1cc408b37fee6d2fa7a45a96f7c39",
+    "mtime": 1796087431.8418183,
+    "seen": 1796088730.5346603,
+    "ast_hash": "1d4a06161edb50c274dceef8cf8de690",
     "semantic_hash": ""
   },
   "src/translate.h": {
-    "mtime": 1796041136.591728,
-    "seen": 1796041243.4540668,
-    "ast_hash": "0185f5505ff48ee6cb29b1cf7decac3e",
+    "mtime": 1796087456.8215127,
+    "seen": 1796088730.5346627,
+    "ast_hash": "b8456eb69e39c465a126df58a882ecb0",
     "semantic_hash": ""
   },
   "src/udev-spoof.c": {
@@ -294,9 +294,9 @@
     "semantic_hash": "38f6c956109a359de009001c1a963fff"
   },
   "tests/perf/bench_protocol.cpp": {
-    "mtime": 1796041136.5968022,
-    "seen": 1796041243.4542272,
-    "ast_hash": "49ca4ac095faf8e60841d345b6c6a308",
+    "mtime": 1796087468.2357361,
+    "seen": 1796088730.5347843,
+    "ast_hash": "9edae30de08116716defc9d619dcc61e",
     "semantic_hash": ""
   },
   "tests/release/simulate_arch_release.sh": {
@@ -360,9 +360,9 @@
     "semantic_hash": ""
   },
   "tests/unit/test_translate.cpp": {
-    "mtime": 1796041136.5990555,
-    "seen": 1796041243.4542928,
-    "ast_hash": "eb6f00f7de9b632c5c5e065dc475fb7d",
+    "mtime": 1796087456.8555136,
+    "seen": 1796088730.5348597,
+    "ast_hash": "a709c51ff161777c67369a064b9d42ed",
     "semantic_hash": ""
   },
   "tests/unit/test_uevent.cpp": {
@@ -474,15 +474,15 @@
     "semantic_hash": ""
   },
   "ui/src/daemoncontroller.cpp": {
-    "mtime": 1796007374.5652714,
-    "seen": 1796041243.4543765,
-    "ast_hash": "430e500c4e2654e672da88bf9a0c261f",
-    "semantic_hash": "430e500c4e2654e672da88bf9a0c261f"
+    "mtime": 1796087363.282208,
+    "seen": 1796088730.5349572,
+    "ast_hash": "a4bccc34bf38b9eb2b520ecfa731b512",
+    "semantic_hash": ""
   },
   "ui/src/daemoncontroller.h": {
-    "mtime": 1796007374.5652714,
-    "seen": 1796041243.45438,
-    "ast_hash": "b569f34e256e144817ad0c8fc6bd72dd",
+    "mtime": 1796087363.280363,
+    "seen": 1796088730.5349607,
+    "ast_hash": "8311f3a49a31f84f05bf8d9f3a8aa9b9",
     "semantic_hash": ""
   },
   "ui/src/inputmonitor.cpp": {
@@ -564,9 +564,9 @@
     "semantic_hash": ""
   },
   "docs/kernel-driver.md": {
-    "mtime": 1796074811.752515,
-    "seen": 1796075725.1013207,
-    "ast_hash": "863f010fedebee904291bbdb04ab90b2",
+    "mtime": 1796088376.7120645,
+    "seen": 1796088730.535028,
+    "ast_hash": "880a6cb8d36e076ac558892c9c8d8904",
     "semantic_hash": ""
   },
   "docs/security-findings.md": {
@@ -822,9 +822,9 @@
     "semantic_hash": ""
   },
   "tests/kernel/run-vm.sh": {
-    "mtime": 1796041136.5942438,
-    "seen": 1796041243.4541793,
-    "ast_hash": "1e955ce8e804fc7f11b27b7f687dd8f6",
+    "mtime": 1796082206.0742233,
+    "seen": 1796088730.5347354,
+    "ast_hash": "9e1ff835b838bb74b9111d572b900202",
     "semantic_hash": ""
   },
   "tests/kernel/sdl-rumble.c": {
@@ -852,9 +852,9 @@
     "semantic_hash": ""
   },
   "tests/kernel/test-hotswap.sh": {
-    "mtime": 1796041136.5960078,
-    "seen": 1796041243.4541976,
-    "ast_hash": "2e71fcb66c9ea16aa2b06a28477cdf6c",
+    "mtime": 1796083269.2937005,
+    "seen": 1796088730.5347483,
+    "ast_hash": "feef2bcad16aa0233d2c88b05d11e3ae",
     "semantic_hash": ""
   },
   "tests/kernel/test-virtual.sh": {
@@ -870,9 +870,9 @@
     "semantic_hash": ""
   },
   "tests/kernel/virtual-check.c": {
-    "mtime": 1796074710.4207923,
-    "seen": 1796075725.1010475,
-    "ast_hash": "c6bf05759ec62340a85d8994f69b752b",
+    "mtime": 1796085428.9441721,
+    "seen": 1796088730.5347679,
+    "ast_hash": "a63191edc746a39368441c83fa70fed3",
     "semantic_hash": ""
   },
   "tests/unit/test_bt_suppression.cpp": {
@@ -882,9 +882,9 @@
     "semantic_hash": ""
   },
   "tests/unit/test_kernel_translate.cpp": {
-    "mtime": 1796074209.244966,
-    "seen": 1796075725.1011229,
-    "ast_hash": "80cd3e64ea03684166366aa966da0e00",
+    "mtime": 1796087468.2354984,
+    "seen": 1796088730.5348387,
+    "ast_hash": "5db68079c42c34d67957c2d1daee79b2",
     "semantic_hash": ""
   },
   "tests/unit/test_output_parse.cpp": {
