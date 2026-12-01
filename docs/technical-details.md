@@ -154,6 +154,7 @@ make test-sanitize         # unit + USB transport suites under ASan + UBSan
 make test-perf             # per-report hot-path time budgets (tests/perf)
 make test-fuzz             # libFuzzer over text parsers, uevent reader and kernel report translation, needs clang (FUZZ_SECONDS=30)
 make test-tsan             # unit + transport suites under ThreadSanitizer
+make test-cbmc             # CBMC bounded proofs of kernel/ds4t-translate.c, needs cbmc (CBMC_PROOFS='crc32 ...')
 make test-security-static  # hardening flags, systemd unit, udev rules, workflows, shellcheck
 make test-hwtest           # hardware-test runner's own tests (Python, tools/hwtest)
 make test-unit GTEST_FILTER='*Golden*'   # narrow to matching tests
@@ -162,6 +163,26 @@ make test-unit GTEST_FILTER='*Golden*'   # narrow to matching tests
 The `Exhaustive*` suites ([`tests/unit/test_translate_exhaustive.cpp`](../tests/unit/test_translate_exhaustive.cpp)) and the `Every*` stick-coverage tests check every possible input of the small translation helpers: all stick and hat values, all 2^24 DS4 button combinations for the Xbox 360 and GIP reports, every battery status byte and every integer stick position. Expectations come from mapping tables written from the wire formats, not from the code under test. Under ASan/TSan the button sweeps cover the 18 meaningful bits in full and the six frame-counter bits through four patterns, to keep those runs short.
 
 `DS4_RUNTIME_DIR`, `DS4_STATE_DIR`, and `DS4_CONFIG_PATH` (see [`src/paths.h`](../src/paths.h)) relocate the daemon's socket, state, and config, allowing integration tests to run alongside a production daemon. The daemon refuses to start while a production daemon is active unless `DS4_TEST_FORCE=1` is set. Every PR and release tag runs CI through [`.github/workflows/tests.yml`](../.github/workflows/tests.yml) (and debug-kernel VM suites run on demand and for releases via [`.github/workflows/kernel-vm.yml`](../.github/workflows/kernel-vm.yml)). Bug fixes should add a test in the `Regression` suite.
+
+### Bounded Proofs (CBMC)
+
+[`tests/cbmc`](../tests/cbmc) holds [CBMC](https://www.cprover.org/cbmc/) proofs of [`kernel/ds4t-translate.c`](../kernel/ds4t-translate.c), the report translation the kernel module runs on bytes from USB, Bluetooth and uhid. Unlike a test or the fuzzer, each proof covers every input up to its stated bounds:
+
+| Proof | Property |
+|---|---|
+| `crc32` | Reads exactly `len` bytes, for every length up to 78 |
+| `parse_input_safe` | No read past `len` (up to 80, above every offset read); touch count fits its slots; a rejected report leaves the output untouched |
+| `parse_input_usb_bt_agree` | The same state framed as USB and as Bluetooth parses to the same input |
+| `build_virtual_reports` | DS4 and DualSense builders stay in bounds for every input, any touch count included |
+| `parse_output_safe` | No read past `len` (up to 128), both pad types; flash bytes only taken when present |
+| `merge_output_spec` | Full functional spec of the output merge, including the one-shot LED skip |
+| `calibration_layout` | No read past `len`; accepted reports end up in the USB layout, Bluetooth gyro words reordered |
+| `build_feature_bounds` | Every report number, both pad types, with or without the pad's calibration: in bounds, size fits |
+| `build_pad_output_bounds` | In bounds on both transports, right size, ID and valid flags |
+
+[`tests/cbmc/run.sh`](../tests/cbmc/run.sh) runs each proof twice: once for the properties (bounds, pointer, signed-overflow, shift and division checks plus the proof's asserts, with unwinding assertions so the loop bound is known to be enough), and once to check that every `__CPROVER_cover()` goal is reachable, so a proof cannot pass because its assumptions excluded the cases it is meant to check. Where a proof stubs `ds4t_crc32` (`// cbmc-stub:`), the CRC may return any value, so both a matching and a mismatching Bluetooth CRC are explored; `crc32` proves the CRC itself.
+
+To add a proof, create `tests/cbmc/proof_<name>.c` defining `proof_<name>()`, with a `// cbmc-unwind: N` line and any `// cbmc-stub: function` lines. `make test-cbmc` picks it up. The proofs run in CI (the `formal` job, CBMC from Ubuntu's apt) and locally with any CBMC from 5.11 on.
 
 ### Static Analysis and Warnings
 

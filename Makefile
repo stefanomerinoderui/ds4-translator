@@ -562,6 +562,15 @@ test-tsan: $(TSAN_UNIT_BIN) $(USB_TEST_BIN)-tsan
 	$(TSAN_UNIT_BIN) $(GTEST_ARGS)
 	$(USB_TEST_BIN)-tsan $(GTEST_ARGS)
 
+# CBMC bounded proofs of kernel/ds4t-translate.c (tests/cbmc): memory safety
+# for every input up to the stated bounds, plus functional properties. Needs
+# cbmc, goto-cc and goto-instrument; not part of `make test` for that reason.
+# Narrow the run with CBMC_PROOFS='crc32 merge_output_spec'.
+CBMC_PROOFS ?= $(patsubst tests/cbmc/proof_%.c,%,$(wildcard tests/cbmc/proof_*.c))
+test-cbmc:
+	@command -v cbmc >/dev/null || { echo "test-cbmc: cbmc not found" >&2; exit 1; }
+	CBMC_OUT=$(abspath $(TEST_BUILD_DIR))/cbmc tests/cbmc/run.sh $(CBMC_PROOFS)
+
 # Hardening flags, systemd unit, udev rules, workflows, shell scripts, secrets.
 # clang-tidy over the daemon, the way .github/workflows/lint.yml runs it: the
 # checks and WarningsAsErrors come from .clang-tidy, so any finding fails.
@@ -621,4 +630,4 @@ uninstall-cli:
 .PHONY: all debug clean install install-cli stage-cli uninstall uninstall-cli \
         ui install-ui stage-ui uninstall-ui install-ui-user uninstall-ui-user arch-pkg arch-repo \
         kernel kernel-check kernel-lint kernel-test kernel-test-debug stage-dkms tidy lint \
-        test test-unit test-perf test-fuzz test-component test-smoke test-completion test-integration test-sanitize test-tsan test-security-static test-hwtest
+        test test-unit test-perf test-fuzz test-component test-smoke test-completion test-integration test-sanitize test-tsan test-cbmc test-security-static test-hwtest
