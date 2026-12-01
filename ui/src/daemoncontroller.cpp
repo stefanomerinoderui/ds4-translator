@@ -98,6 +98,10 @@ QStringList DaemonController::backendValues() const {
     return toStringList(ds4ipc::backend_values());
 }
 
+QStringList DaemonController::xboxBackendValues() const {
+    return toStringList(ds4ipc::xbox_backend_values());
+}
+
 QStringList DaemonController::hideMethodValues() const {
     return toStringList(ds4ipc::hide_method_values());
 }
@@ -205,6 +209,7 @@ void DaemonController::applyStatus(const QString &response) {
         ds4ipc::type_display_to_config(field("Virtual Emulation").toStdString()));
     m_ds4Backend = field("DS4 Backend");
     m_dualsenseBackend = field("DualSense Backend");
+    m_xboxBackend = field("Xbox Backend");
     // "Hide Method" may carry a trailing "(active on current connection)".
     m_hideMethod = field("Hide Method").section(QLatin1Char(' '), 0, 0);
 

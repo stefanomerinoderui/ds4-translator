@@ -121,6 +121,18 @@ ScrollView {
                         onSelected: value => DaemonController.setBackend("dualsense", value)
                     }
                 }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: qsTr("Xbox:"); Layout.preferredWidth: 110 }
+                    OptionSelector {
+                        Layout.fillWidth: true
+                        enabled: root.editable
+                        values: DaemonController.xboxBackendValues()
+                        current: DaemonController.xboxBackend
+                        onSelected: value => DaemonController.setBackend("xbox", value)
+                    }
+                }
             }
         }
 
