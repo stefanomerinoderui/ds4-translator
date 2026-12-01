@@ -3,6 +3,7 @@
 // hid-playstation, SDL and Steam produce.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <vector>
 
 #include "ds4t-translate.h"
@@ -213,13 +214,15 @@ TEST(OutputParse, Xbox360RumbleIsReadAndEverythingElseIgnored) {
 // xpad_start_xbox_one's init packets).
 TEST(OutputParse, GipRumbleIsScaledAndInitPacketsIgnored) {
     ds4t_output out{1, 2, 3, 4, 5};
-    const std::vector<uint8_t> rumble = {0x09, 0x00, 0x03, 0x09, 0x00, 0x0F, 0x00, 0x00, 0x40, 0x7F, 0xFF, 0x00, 0xEB};
+    // std::array: GCC's -Wnull-dereference at -O1 (CI) flags the copy below
+    // when it is a std::vector.
+    const std::array<uint8_t, 13> rumble = {0x09, 0x00, 0x03, 0x09, 0x00, 0x0F, 0x00, 0x00, 0x40, 0x7F, 0xFF, 0x00, 0xEB};
     EXPECT_EQ(ds4t_parse_gip_output(rumble.data(), rumble.size(), &out), unsigned(DS4T_OUT_RUMBLE));
     EXPECT_EQ(out.motor_left, 0x80);  // strong, 0-127 doubled
     EXPECT_EQ(out.motor_right, 0xFE); // weak
     EXPECT_EQ(out.red, 3);
 
-    std::vector<uint8_t> over = rumble;
+    std::array<uint8_t, 13> over = rumble;
     over[8] = 0x80; // out of range: clamped
     EXPECT_EQ(ds4t_parse_gip_output(over.data(), over.size(), &out), unsigned(DS4T_OUT_RUMBLE));
     EXPECT_EQ(out.motor_left, 255);
