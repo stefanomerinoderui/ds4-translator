@@ -23,6 +23,11 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/setup-deps
+      # Caches the Makefile's single-file compiles across runs; the Makefile
+      # picks ccache up from PATH on its own (see CCACHE there).
+      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        with:
+          key: ${{ github.workflow }}-${{ github.job }}
 
       - name: Lint (release build, warnings-as-errors)
         run: make all
@@ -65,6 +70,11 @@ jobs:
           # <bpf/libbpf.h> to parse, same reason.
           sudo apt-get install -y clang-tidy libusb-1.0-0-dev libbpf-dev pkg-config
 
+      # main.cpp and ctl.cpp include the version from a header the Makefile
+      # generates (build/ds4-version.h), not from a -D flag.
+      - name: Generate the version header
+        run: make build/ds4-version.h
+
       - name: Run clang-tidy (checks + WarningsAsErrors from .clang-tidy)
         run: |
           set -e
@@ -73,9 +83,9 @@ jobs:
           read -r -a libbpf_cflags <<<"$(pkg-config --cflags libbpf)"
           for f in src/*.cpp; do
             echo "=== $f ==="
-            clang-tidy "$f" -- -std=c++17 -Isrc "${libusb_cflags[@]}" "${libbpf_cflags[@]}" -DDS4_VERSION=\"ci\"
+            clang-tidy "$f" -- -std=c++17 -Isrc "${libusb_cflags[@]}" "${libbpf_cflags[@]}" -Ibuild
           done
           for f in src/*.c; do
             echo "=== $f ==="
-            clang-tidy "$f" -- -Isrc "${libusb_cflags[@]}" -DDS4_VERSION=\"ci\"
+            clang-tidy "$f" -- -Isrc "${libusb_cflags[@]}" -Ibuild
           done

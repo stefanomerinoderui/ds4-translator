@@ -19,6 +19,15 @@ $(foreach v,$(ENV_FILE_VARS),$(if $(filter undefined default,$(origin $(v))),\
 CXX = g++
 CC  = gcc
 
+# Compiler cache for the single-file `-c` rules below: auto-detected, and
+# `make CCACHE=` turns it off. It is a launcher in front of $(CC)/$(CXX)
+# rather than part of them so `make CXX=clang++` and the CC/CXX that make
+# exports to CMake and kbuild stay plain compilers. Link steps and the test
+# binaries' multi-source commands are not cacheable, so they call the
+# compiler directly. Debug (-g) builds only share hits across worktrees when
+# ccache's base_dir covers them (see docs/technical-details.md).
+CCACHE ?= $(shell command -v ccache 2>/dev/null)
+
 # Whatever compiler/linker flags the caller's environment set (e.g. makepkg's
 # hardening flags), captured before this file overrides them below. make
 # exports an overridden environment variable to every child process, so the
@@ -133,9 +142,9 @@ HARDEN_FORTIFY     = -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2
 HARDEN_LDFLAGS     = -pie -Wl,-z,relro,-z,now
 HARDEN_SHARED_LDFLAGS = -Wl,-z,relro,-z,now
 
-CXXFLAGS = -O3 $(STRICT_WARNINGS) $(PRODUCT_WARNINGS_CXX) $(HARDEN_FLAGS) $(HARDEN_FORTIFY) -std=c++17 -DDS4_VERSION=\"$(VERSION)\" \
+CXXFLAGS = -O3 $(STRICT_WARNINGS) $(PRODUCT_WARNINGS_CXX) $(HARDEN_FLAGS) $(HARDEN_FORTIFY) -std=c++17 \
            -DHID_BPF_OBJ_PATH=\"$(HIDBPF_INSTALL_PATH)\" $(UNBIND_CXXFLAGS) $(HIDBPF_CXXFLAGS)
-CFLAGS   = -O3 $(STRICT_WARNINGS) $(PRODUCT_WARNINGS) $(HARDEN_FLAGS) $(HARDEN_FORTIFY) -DDS4_VERSION=\"$(VERSION)\" $(UNBIND_CXXFLAGS)
+CFLAGS   = -O3 $(STRICT_WARNINGS) $(PRODUCT_WARNINGS) $(HARDEN_FLAGS) $(HARDEN_FORTIFY) $(UNBIND_CXXFLAGS)
 LDFLAGS  = -lpthread $(HARDEN_LDFLAGS) $(UNBIND_LDFLAGS) $(HIDBPF_LDFLAGS) $(ENV_LDFLAGS)
 
 TARGET_DAEMON = $(BUILD_DIR)/ds4-translator
@@ -159,13 +168,32 @@ CTL_OBJ    = $(BUILD_DIR)/ctl.o $(BUILD_DIR)/ipc-client.o
 all: $(TARGET_DAEMON) $(TARGET_CTL) $(TARGET_SPOOF) $(TARGET_SPOOF32) $(HIDBPF_BPF_OBJ)
 
 # Debug build: no optimisation, debug symbols, DS4_DEBUG enabled
-debug: CXXFLAGS = -O0 -g $(STRICT_WARNINGS) $(PRODUCT_WARNINGS_CXX) $(HARDEN_FLAGS) -std=c++17 -DDS4_DEBUG -DDS4_VERSION=\"$(VERSION)\" \
+debug: CXXFLAGS = -O0 -g $(STRICT_WARNINGS) $(PRODUCT_WARNINGS_CXX) $(HARDEN_FLAGS) -std=c++17 -DDS4_DEBUG \
                   -DHID_BPF_OBJ_PATH=\"$(HIDBPF_INSTALL_PATH)\" $(UNBIND_CXXFLAGS) $(HIDBPF_CXXFLAGS)
-debug: CFLAGS   = -O0 -g $(STRICT_WARNINGS) $(PRODUCT_WARNINGS) $(HARDEN_FLAGS) -DDS4_DEBUG -DDS4_VERSION=\"$(VERSION)\" $(UNBIND_CXXFLAGS)
+debug: CFLAGS   = -O0 -g $(STRICT_WARNINGS) $(PRODUCT_WARNINGS) $(HARDEN_FLAGS) -DDS4_DEBUG $(UNBIND_CXXFLAGS)
 debug: clean all
+# `make -j debug` ran `clean` alongside `all`, deleting build/ under the compiles.
+# Run debug's own prerequisites in order; `all`'s targets still build in parallel.
+.NOTPARALLEL: debug
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
+
+# The version lives in a generated header, not a -D flag on every object:
+# VERSION follows `git describe --dirty`, so as a flag it changed the compile
+# command of every file on each commit (no ccache hit, ever) while make never
+# rebuilt main.o for it (a stale --version). FORCE re-checks it on every run;
+# the file is only rewritten when the version actually changed, so its mtime
+# rebuilds main.o and ctl.o exactly then.
+VERSION_HEADER = $(BUILD_DIR)/ds4-version.h
+$(VERSION_HEADER): FORCE | $(BUILD_DIR)
+	@printf '#define DS4_VERSION "%s"\n' '$(VERSION)' > $@.tmp
+	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+
+$(BUILD_DIR)/main.o $(BUILD_DIR)/ctl.o: $(VERSION_HEADER)
+$(BUILD_DIR)/main.o $(BUILD_DIR)/ctl.o: CXXFLAGS += -I$(BUILD_DIR)
+
+FORCE:
 
 $(TARGET_DAEMON): $(DAEMON_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
@@ -184,15 +212,15 @@ $(TARGET_SPOOF32): $(SPOOF_SRC) | $(BUILD_DIR)
 # kernel/ and the module's uAPI), so changing one rebuilds what uses it -- an
 # ABI bump in include/uapi/ds4t.h must never leave a stale daemon behind.
 $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -MMD -MP -c -o $@ $<
+	$(CCACHE) $(CXX) $(CXXFLAGS) -MMD -MP -c -o $@ $<
 
 $(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
 # The kernel module's report translation, shared with the daemon so both
 # speak every DS4/DualSense format from one copy (see ds4t-translate.h).
 $(BUILD_DIR)/ds4t-translate.o: kernel/ds4t-translate.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
 -include $(wildcard $(BUILD_DIR)/*.d)
 
@@ -275,7 +303,8 @@ kernel-test-debug:
 # there is nothing for make to track here.
 ui:
 	CXXFLAGS='$(ENV_CXXFLAGS)' LDFLAGS='$(ENV_LDFLAGS)' \
-	    cmake -S ui -B $(UI_BUILD_DIR) -DCMAKE_BUILD_TYPE=Release $(UI_CMAKE_FLAGS)
+	    cmake -S ui -B $(UI_BUILD_DIR) -DCMAKE_BUILD_TYPE=Release \
+	    $(if $(CCACHE),-DCMAKE_CXX_COMPILER_LAUNCHER=$(CCACHE)) $(UI_CMAKE_FLAGS)
 	CXXFLAGS='$(ENV_CXXFLAGS)' LDFLAGS='$(ENV_LDFLAGS)' \
 	    cmake --build $(UI_BUILD_DIR) -j$(shell nproc)
 
@@ -518,7 +547,7 @@ rpm-repo:
 TEST_BUILD_DIR = $(BUILD_DIR)/tests
 GTEST_CXXFLAGS := $(shell pkg-config --cflags gtest 2>/dev/null)
 GTEST_LDFLAGS  := $(shell pkg-config --libs gtest_main 2>/dev/null || echo -lgtest -lgtest_main)
-TEST_CXXFLAGS  = -O1 -g $(STRICT_WARNINGS) -std=c++17 -DDS4_VERSION=\"test\" -Isrc $(GTEST_CXXFLAGS)
+TEST_CXXFLAGS  = -O1 -g $(STRICT_WARNINGS) -std=c++17 -Isrc $(GTEST_CXXFLAGS)
 # Narrow the run to matching test names, e.g. GTEST_FILTER='*Sanity*'.
 GTEST_FILTER ?= *
 GTEST_ARGS    = --gtest_filter='$(GTEST_FILTER)' --gtest_output=xml:$(TEST_BUILD_DIR)/$(notdir $@).xml
@@ -530,10 +559,10 @@ KTRANSLATE_OBJ = $(TEST_BUILD_DIR)/ds4t-translate.o
 KTRANSLATE_OBJ_SAN = $(TEST_BUILD_DIR)/ds4t-translate-san.o
 $(KTRANSLATE_OBJ): $(KTRANSLATE_SRC) kernel/ds4t-translate.h
 	@mkdir -p $(TEST_BUILD_DIR)
-	$(CC) -O1 -g $(PRODUCT_WARNINGS) -c -o $@ $<
+	$(CCACHE) $(CC) -O1 -g $(PRODUCT_WARNINGS) -c -o $@ $<
 $(KTRANSLATE_OBJ_SAN): $(KTRANSLATE_SRC) kernel/ds4t-translate.h
 	@mkdir -p $(TEST_BUILD_DIR)
-	$(CC) -O1 -g $(PRODUCT_WARNINGS) -fsanitize=address,undefined -fno-sanitize-recover=undefined -c -o $@ $<
+	$(CCACHE) $(CC) -O1 -g $(PRODUCT_WARNINGS) -fsanitize=address,undefined -fno-sanitize-recover=undefined -c -o $@ $<
 
 UNIT_TEST_BIN = $(TEST_BUILD_DIR)/unit-tests
 UNIT_TEST_SRC = $(wildcard tests/unit/*.cpp)
@@ -606,7 +635,7 @@ FFS_TEST_BIN = $(TEST_BUILD_DIR)/functionfs-aio-tests
 FFS_TEST_OBJ = $(TEST_BUILD_DIR)/functionfs-backend.o
 $(FFS_TEST_OBJ): src/functionfs-backend.c $(wildcard src/*.h) kernel/ds4t-translate.h
 	@mkdir -p $(TEST_BUILD_DIR)
-	$(CC) -O1 -g $(PRODUCT_WARNINGS) -c -o $@ $<
+	$(CCACHE) $(CC) -O1 -g $(PRODUCT_WARNINGS) -c -o $@ $<
 $(FFS_TEST_BIN): tests/component/test_functionfs_aio.cpp $(FFS_TEST_OBJ) $(KTRANSLATE_OBJ)
 	@mkdir -p $(TEST_BUILD_DIR)
 	$(CXX) $(TEST_CXXFLAGS) -o $@ $^ $(GTEST_LDFLAGS) -lpthread
@@ -638,7 +667,7 @@ FUZZ_SANITIZE = -fsanitize=address,undefined -fno-sanitize-recover=undefined
 KTRANSLATE_OBJ_FUZZ = $(TEST_BUILD_DIR)/ds4t-translate-fuzz.o
 $(KTRANSLATE_OBJ_FUZZ): $(KTRANSLATE_SRC) kernel/ds4t-translate.h
 	@mkdir -p $(TEST_BUILD_DIR)
-	clang -g -O1 -fsanitize=fuzzer-no-link $(FUZZ_SANITIZE) -c -o $@ $<
+	$(CCACHE) clang -g -O1 -fsanitize=fuzzer-no-link $(FUZZ_SANITIZE) -c -o $@ $<
 $(TEST_BUILD_DIR)/fuzz-%: tests/fuzz/fuzz_%.cpp $(FUZZ_LIB_SRC) $(KTRANSLATE_OBJ_FUZZ) $(wildcard src/*.h)
 	@mkdir -p $(TEST_BUILD_DIR)
 	clang++ -g -O1 -std=c++17 -Isrc -Ikernel -fsanitize=fuzzer $(FUZZ_SANITIZE) \
@@ -659,7 +688,7 @@ test-fuzz: $(addprefix $(TEST_BUILD_DIR)/fuzz-,$(FUZZ_TARGETS))
 TSAN_UNIT_BIN = $(TEST_BUILD_DIR)/unit-tests-tsan
 $(TSAN_UNIT_BIN): $(UNIT_TEST_SRC) tests/component/test_ipc_transport.cpp $(UNIT_LIB_SRC) $(KTRANSLATE_SRC) $(wildcard src/*.h)
 	@mkdir -p $(TEST_BUILD_DIR)
-	$(CC) -O1 -g $(PRODUCT_WARNINGS) -fsanitize=thread -c -o $(TEST_BUILD_DIR)/ds4t-translate-tsan.o $(KTRANSLATE_SRC)
+	$(CCACHE) $(CC) -O1 -g $(PRODUCT_WARNINGS) -fsanitize=thread -c -o $(TEST_BUILD_DIR)/ds4t-translate-tsan.o $(KTRANSLATE_SRC)
 	$(CXX) $(TEST_CXXFLAGS) -Ikernel -fsanitize=thread -o $@ $(UNIT_TEST_SRC) tests/component/test_ipc_transport.cpp \
 	    $(UNIT_LIB_SRC) $(TEST_BUILD_DIR)/ds4t-translate-tsan.o $(GTEST_LDFLAGS) -lpthread
 
@@ -679,9 +708,9 @@ test-cbmc:
 # Hardening flags, systemd unit, udev rules, workflows, shell scripts, secrets.
 # clang-tidy over the daemon, the way .github/workflows/lint.yml runs it: the
 # checks and WarningsAsErrors come from .clang-tidy, so any finding fails.
-TIDY_CXXFLAGS = -std=c++17 -Isrc $(UNBIND_CXXFLAGS) $(HIDBPF_CXXFLAGS) -DDS4_VERSION=\"tidy\"
-TIDY_CFLAGS   = -Isrc $(UNBIND_CXXFLAGS) -DDS4_VERSION=\"tidy\"
-tidy:
+TIDY_CXXFLAGS = -std=c++17 -Isrc $(UNBIND_CXXFLAGS) $(HIDBPF_CXXFLAGS) -I$(BUILD_DIR)
+TIDY_CFLAGS   = -Isrc $(UNBIND_CXXFLAGS)
+tidy: $(VERSION_HEADER)
 	@command -v clang-tidy >/dev/null || { echo "tidy: clang-tidy not found" >&2; exit 1; }
 	set -e; for f in src/*.cpp; do echo "=== $$f"; clang-tidy --quiet "$$f" -- $(TIDY_CXXFLAGS); done
 	set -e; for f in src/*.c; do echo "=== $$f"; clang-tidy --quiet "$$f" -- $(TIDY_CFLAGS); done
@@ -732,7 +761,7 @@ uninstall-cli:
 	udevadm trigger
 	systemctl daemon-reload
 
-.PHONY: all debug clean install install-cli stage-cli uninstall uninstall-cli \
+.PHONY: FORCE all debug clean install install-cli stage-cli uninstall uninstall-cli \
         ui install-ui stage-ui uninstall-ui install-ui-user uninstall-ui-user arch-pkg arch-repo \
         deb-pkg deb-repo rpm-pkg rpm-repo \
         kernel kernel-check kernel-lint kernel-test kernel-test-debug stage-dkms tidy lint \

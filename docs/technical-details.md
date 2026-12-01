@@ -142,6 +142,12 @@ It is opt-in and falls back to `unbind` whenever the module is not loaded. While
 
 Building from source requires `libusb-1.0`, `libbpf`, `bpftool`, `clang`, `pkg-config`, and standard C/C++ multilib toolchains (for the 32-bit `libudev-sony-spoof32.so` shim). Building the Qt GUI (`make ui`) additionally requires `cmake` and Qt 6 (`qt6-base`, `qt6-declarative`, `qt6-svg`). Use `make install-cli` instead of `make install` on headless systems without Qt 6. The exact package names per distribution are in the packaging recipes: `packaging/arch/PKGBUILD.in`, `packaging/debian/control` and `packaging/rpm/ds4-translator.spec.in` (see [packaging/README.md](../packaging/README.md)).
 
+### Compiler Cache (ccache)
+
+`ccache` is optional. When it is on `PATH`, `make` puts it in front of every single-file compile (the daemon, `ds4-ctl` and their objects) and passes it to CMake as the UI's compiler launcher. A fresh `build/` then reuses earlier compiles instead of starting over: after `make clean`, after `make debug` (which cleans first), and in a new worktree or clone. `make CCACHE=` builds without it. Link steps and the test binaries, which each compile all of their sources in one command, always run in full.
+
+The version string lives in a generated `build/ds4-version.h` rather than a `-D` flag on every object, so a new commit only rebuilds `main.o` and `ctl.o` and every other compile stays a cache hit. Release builds in different worktrees or clones already share cache entries. Debug builds (`-g`) embed the absolute build directory, so for them set `base_dir` to a directory above all of the checkouts (for example `ccache --set-config base_dir=$HOME/Projects`). CI caches the same compiles between runs with `hendrikmuhs/ccache-action`.
+
 ### Running the Test Suites
 
 Tests require no root privileges and no physical controller. They use GoogleTest (`libgtest-dev` on Debian/Ubuntu, `gtest` on Arch) plus the regular build dependencies:
