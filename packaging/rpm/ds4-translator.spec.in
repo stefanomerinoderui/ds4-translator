@@ -1,0 +1,147 @@
+# Template for `make rpm-pkg` -- @PKGVER@ and the source tarball are filled in
+# by the Makefile from the current working tree, so this is not meant to be
+# built directly from packaging/rpm/.
+
+# No -debuginfo packages (the repository only carries the three packages),
+# same as the Arch package's !debug.
+%global debug_package %{nil}
+# The 32-bit shim is optional, as on Arch: without this its libc.so.6
+# requirement would pull in the whole i686 glibc.
+%global __requires_exclude_from ^%{_prefix}/lib/libudev-sony-spoof32\\.so$
+
+Name:           ds4-translator
+Version:        @PKGVER@
+Release:        1%{?dist}
+Summary:        Maps a physical DualShock 4 to a virtual DualShock 4, DualSense or Xbox controller
+# The repository does not ship a license file yet; the kernel module is GPL-2.0-only.
+License:        LicenseRef-unknown
+URL:            https://github.com/stefanomerinoderui/ds4-translator
+Source0:        %{name}-%{version}.tar.gz
+# The HID-BPF object is built with -D__TARGET_ARCH_x86 (see Makefile).
+ExclusiveArch:  x86_64
+
+BuildRequires:  bpftool
+BuildRequires:  clang
+BuildRequires:  cmake
+BuildRequires:  gcc
+BuildRequires:  gcc-c++
+BuildRequires:  glibc-devel(x86-32)
+# GCC 16's 32-bit link of the shim needs the i686 libatomic.
+BuildRequires:  libatomic(x86-32)
+BuildRequires:  libbpf-devel
+BuildRequires:  libgcc(x86-32)
+BuildRequires:  libusb1-devel
+BuildRequires:  make
+BuildRequires:  pkgconf-pkg-config
+BuildRequires:  qt6-qtbase-devel
+BuildRequires:  qt6-qtdeclarative-devel
+BuildRequires:  qt6-qtsvg-devel
+BuildRequires:  systemd-rpm-macros
+
+Requires:       kmod
+Requires:       systemd-udev
+Recommends:     udev-hid-bpf
+Suggests:       %{name}-dkms
+Suggests:       %{name}-ui
+Suggests:       glibc(x86-32)
+
+%description
+ds4-translator reads a physical DualShock 4 (USB or Bluetooth) and presents it
+to games as a virtual DualShock 4, DualSense or Xbox 360/One/Series controller,
+hiding the physical one.
+
+This package contains the daemon, its systemd service, the ds4-ctl
+command-line tool and the udev spoof shims (the 32-bit one needs glibc.i686).
+
+%package ui
+Summary:        Qt settings window and tray applet for ds4-translator
+Requires:       %{name}%{?_isa} = %{version}-%{release}
+
+%description ui
+Graphical front-end for the ds4-translator daemon: emulation settings, a live
+view of the controller and a system tray applet.
+
+%package dkms
+Summary:        Kernel modules for ds4-translator, built by DKMS
+License:        GPL-2.0-only
+BuildArch:      noarch
+Requires:       dkms
+Recommends:     kernel-devel
+
+%description dkms
+Claims the physical DualShock 4 before any other driver (hide method "driver")
+and emulates the controller in the kernel (backends "kernel" and "kernel-usb").
+DKMS rebuilds the modules for every installed kernel that has headers.
+
+# Every make call gets the same paths: PREFIX is compiled into the daemon (the
+# HID-BPF object's location), so %%build and %%install must agree on it.
+%global ds4_make %{__make} VERSION="$(cat VERSION)" PREFIX=%{_prefix} \\\
+    SYSTEMDDIR=%{_unitdir} UDEVRULESDIR=%{_udevrulesdir} \\\
+    LIBDIR=%{_libdir} LIB32DIR=%{_prefix}/lib \\\
+    UI_CMAKE_FLAGS=-DCMAKE_SKIP_RPATH=ON
+
+%prep
+%autosetup
+
+%build
+%{ds4_make} all ui
+
+%install
+%{ds4_make} DESTDIR=%{buildroot} stage-cli stage-ui stage-dkms
+
+%post
+%systemd_post ds4-translator.service
+# Apply the hide rules to controllers that are already plugged in. Skipped
+# where udev isn't running (containers, image builds).
+if [ -d /run/udev ]; then
+    udevadm trigger --subsystem-match=hidraw --subsystem-match=input || :
+fi
+if [ "$1" -eq 1 ]; then
+    echo ">>> Enable and start the daemon with:"
+    echo ">>>   sudo systemctl enable --now ds4-translator.service"
+    echo ">>> Changing settings (ds4-ctl, the settings window) needs the"
+    echo ">>> ds4-translator group; status and the live monitor work for everyone:"
+    echo ">>>   sudo usermod -aG ds4-translator \"\$USER\"   (then log in again)"
+fi
+
+%preun
+%systemd_preun ds4-translator.service
+
+%postun
+%systemd_postun_with_restart ds4-translator.service
+
+%post dkms
+# --rpm_safe_upgrade keeps an upgrade's remove of the old version from
+# removing the module the new version just installed.
+dkms add -m %{name} -v %{version} -q --rpm_safe_upgrade || :
+dkms build -m %{name} -v %{version} -q || :
+dkms install -m %{name} -v %{version} -q --force || :
+
+%preun dkms
+dkms remove -m %{name} -v %{version} -q --all --rpm_safe_upgrade || :
+
+%files
+%{_bindir}/ds4-translator
+%{_bindir}/ds4-ctl
+%{_bindir}/rebind-unbound-controllers.sh
+%{_libdir}/libudev-sony-spoof.so
+%{_prefix}/lib/libudev-sony-spoof32.so
+%{_prefix}/lib/ds4-translator/
+%{_unitdir}/ds4-translator.service
+%{_udevrulesdir}/72-ds4-translator-hide.rules
+%{_sysusersdir}/ds4-translator.conf
+%{_mandir}/man1/ds4-ctl.1*
+%{_datadir}/bash-completion/completions/ds4-ctl
+%{_datadir}/fish/vendor_completions.d/ds4-ctl.fish
+%{_datadir}/zsh/site-functions/_ds4-ctl
+
+%files ui
+%{_bindir}/ds4-translator-ui
+%{_datadir}/applications/ds4-translator-ui.desktop
+
+%files dkms
+%{_usrsrc}/%{name}-%{version}/
+
+%changelog
+* @DATE@ stefanomerinoderui <stefanomerinoderui@users.noreply.github.com> - @PKGVER@-1
+- Upstream release; see https://github.com/stefanomerinoderui/ds4-translator/releases

@@ -43,23 +43,32 @@ Switch modes anytime from the GUI, tray icon, or `ds4-ctl set-type <mode>`:
 
 `ds4-translator` runs as a systemd background service and automatically loads the kernel modules it needs at startup.
 
-### Option 1: Arch Linux (Recommended for Arch / CachyOS / Manjaro)
+### Option 1: Package Repository (Recommended)
 
-Install directly from the signed pacman repository (updated on every release) — see [`packaging/arch/README.md`](packaging/arch/README.md).
+Signed repositories, updated on every release (`x86_64`):
 
-Or build the packages locally from source (run as a regular user):
+| Distribution                         | Setup                                                    |
+| :----------------------------------- | :------------------------------------------------------- |
+| Arch Linux, CachyOS, Manjaro         | [`packaging/arch/README.md`](packaging/arch/README.md)   |
+| Debian 13, Ubuntu 24.04 and 26.04    | [`packaging/debian/README.md`](packaging/debian/README.md) |
+| Fedora 44 and 45                     | [`packaging/rpm/README.md`](packaging/rpm/README.md)     |
+
+Each provides three packages:
+
+- `ds4-translator` — background daemon and `ds4-ctl` CLI
+- `ds4-translator-ui` — Qt 6 settings window and system tray applet (not on Ubuntu 24.04, whose Qt is too old)
+- `ds4-translator-dkms` — optional kernel module for cleaner device hiding (see [Technical Details](docs/technical-details.md#the-driver-hide-method-experimental))
+
+Packages never enable the service themselves; after installing, run:
 
 ```bash
-make arch-pkg
-sudo pacman -U build/arch/ds4-translator-*.pkg.tar.zst
 sudo systemctl enable --now ds4-translator.service
 ```
 
-This builds three optional split packages:
+> [!NOTE]
+> The pacman repository moved to `https://stefanomerinoderui.github.io/ds4-translator/pacman-repo`. If `pacman -Sy` fails for `ds4-translator.db`, update the `Server =` line as shown in [`packaging/arch/README.md`](packaging/arch/README.md#moved-repository).
 
-- `ds4-translator` — background daemon and `ds4-ctl` CLI
-- `ds4-translator-ui` — Qt 6 settings window and system tray applet
-- `ds4-translator-dkms` — optional kernel module for cleaner device hiding (see [Technical Details](docs/technical-details.md#the-driver-hide-method-experimental))
+The same packages can be built locally from source: `make arch-pkg`, `make deb-pkg` or `make rpm-pkg` (see each README for the build dependencies).
 
 ### Option 2: Download a Prebuilt Release (No compiler needed)
 

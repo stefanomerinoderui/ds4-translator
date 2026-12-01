@@ -1,0 +1,67 @@
+#!/usr/bin/make -f
+# Copied to debian/rules by `make deb-pkg`, inside a snapshot of the source
+# tree. The install steps reuse the Makefile's stage-* targets, the same ones
+# the Arch PKGBUILD uses.
+
+%:
+	dh $@
+
+# Every make call gets the same paths: PREFIX is compiled into the daemon (the
+# HID-BPF object's location), so the build and install steps must agree on it.
+DS4_MAKE = $(MAKE) VERSION="$$(cat VERSION)" PREFIX=/usr \
+	SYSTEMDDIR=/usr/lib/systemd/system \
+	UDEVRULESDIR=/usr/lib/udev/rules.d \
+	UI_CMAKE_FLAGS=-DCMAKE_SKIP_RPATH=ON
+
+# The noui build profile (Ubuntu 24.04: Qt older than 6.5) drops the UI.
+ifneq ($(filter noui,$(DEB_BUILD_PROFILES)),)
+DS4_UI =
+else
+DS4_UI = ui
+endif
+
+# The Makefile's own clean also runs the kernel module's, which needs kernel
+# headers this build does not.
+override_dh_auto_clean:
+	rm -rf build ui/build
+
+override_dh_auto_build:
+	$(DS4_MAKE) all $(DS4_UI)
+
+# The test suite needs GoogleTest and runs in the project's own CI.
+override_dh_auto_test:
+
+override_dh_auto_install:
+	$(DS4_MAKE) DESTDIR=$(CURDIR)/debian/ds4-translator stage-cli
+	$(DS4_MAKE) DESTDIR=$(CURDIR)/debian/ds4-translator-dkms stage-dkms
+ifneq ($(DS4_UI),)
+	$(DS4_MAKE) DESTDIR=$(CURDIR)/debian/ds4-translator-ui stage-ui
+endif
+
+# debhelper compat 13 doesn't run dh_installsysusers on its own (14 does).
+# It finds usr/lib/sysusers.d/ds4-translator.conf and has postinst create the
+# group; before dh_installsystemd so that snippet comes first.
+execute_before_dh_installsystemd:
+	dh_installsysusers
+
+# Same policy as the Arch package: never enable or start the service; the
+# user does it once. --no-stop-on-upgrade keeps a running daemon up during an
+# upgrade, and postinst then restarts it on the new binary.
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start --no-stop-on-upgrade
+
+# dh_dkms only acts on a dkms.conf passed to it (or named in a
+# debian/*.dkms file), and installs it under usr/src/<name>-<version>/ itself:
+# give it a copy of the one stage-dkms generated with the package version.
+override_dh_dkms:
+	cp debian/ds4-translator-dkms/usr/src/ds4-translator-*/dkms.conf debian/dkms.conf.generated
+	dh_dkms -p ds4-translator-dkms -- debian/dkms.conf.generated
+
+# The 32-bit shim is optional (Suggests: libc6-i386), as on Arch: without -X
+# it would pull in the whole i386 libc.
+override_dh_shlibdeps:
+	dh_shlibdeps -X libudev-sony-spoof32.so
+
+# No -dbgsym packages: the repository only carries the three packages.
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym

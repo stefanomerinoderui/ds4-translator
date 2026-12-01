@@ -1,0 +1,17 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: ds4-translator
+Source: https://github.com/stefanomerinoderui/ds4-translator
+Comment: The repository does not ship a license file yet (the Arch package
+ uses LicenseRef-unknown for the same reason). Update this file when one is
+ chosen.
+
+Files: *
+Copyright: ds4-translator contributors
+License: LicenseRef-unknown
+ No license has been chosen for these files yet.
+
+Files: kernel/*
+Copyright: ds4-translator contributors
+License: GPL-2.0-only
+ On Debian systems, the full text of the GNU General Public License
+ version 2 can be found in /usr/share/common-licenses/GPL-2.
