@@ -564,9 +564,9 @@
     "semantic_hash": ""
   },
   "docs/kernel-driver.md": {
-    "mtime": 1796088376.7120645,
-    "seen": 1796088730.535028,
-    "ast_hash": "880a6cb8d36e076ac558892c9c8d8904",
+    "mtime": 1796101433.4997358,
+    "seen": 1796101439.3908472,
+    "ast_hash": "886c73d9a6ccfb20b03ed54d569ab1af",
     "semantic_hash": ""
   },
   "docs/security-findings.md": {
@@ -990,15 +990,21 @@
     "semantic_hash": ""
   },
   "docs/technical-details.md": {
-    "mtime": 1796074815.0993414,
-    "seen": 1796075725.1013288,
-    "ast_hash": "0de3be9dd30e9218bf8b04794c129a4c",
+    "mtime": 1796101433.5000014,
+    "seen": 1796101439.3908505,
+    "ast_hash": "76d7eb7b2e3ff50c6f4293ade017a2ad",
     "semantic_hash": ""
   },
   "skills/system/run-workflow/SKILL.md": {
     "mtime": 1796007379.8185878,
     "seen": 1796041243.4544637,
     "ast_hash": "5e34b725e1e38bbc8fcfb6217b441eb4",
+    "semantic_hash": ""
+  },
+  "tests/perf/usbmon-latency.py": {
+    "mtime": 1796098773.6473303,
+    "seen": 1796101439.390767,
+    "ast_hash": "95a59203a4a41a1e14dc064190eff8f6",
     "semantic_hash": ""
   }
 }
