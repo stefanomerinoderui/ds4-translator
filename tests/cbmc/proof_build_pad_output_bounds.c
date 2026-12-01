@@ -18,6 +18,6 @@ void proof_build_pad_output_bounds(void)
 	assert(out[0] == (bluetooth ? 0x11 : 0x05));
 	assert(out[bluetooth ? 3 : 1] == 0x07);
 
-	__CPROVER_cover(bluetooth);
-	__CPROVER_cover(!bluetooth);
+	DS4T_COVER(bluetooth);
+	DS4T_COVER(!bluetooth);
 }

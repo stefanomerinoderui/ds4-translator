@@ -22,9 +22,9 @@ void proof_build_feature_bounds(void)
 	if (size > 0 && !(dualsense && reportnum != 0x09))
 		assert(out[0] == reportnum);
 
-	__CPROVER_cover(!dualsense && reportnum == 0x02 && calib);
-	__CPROVER_cover(!dualsense && reportnum == 0x02 && !calib);
-	__CPROVER_cover(!dualsense && reportnum == 0xa3);
-	__CPROVER_cover(dualsense && reportnum == 0x20);
-	__CPROVER_cover(size == 0);
+	DS4T_COVER(!dualsense && reportnum == 0x02 && calib);
+	DS4T_COVER(!dualsense && reportnum == 0x02 && !calib);
+	DS4T_COVER(!dualsense && reportnum == 0xa3);
+	DS4T_COVER(dualsense && reportnum == 0x20);
+	DS4T_COVER(size == 0);
 }

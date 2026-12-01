@@ -34,8 +34,8 @@ void proof_parse_input_safe(void)
 		assert(memcmp(&in, &before, sizeof(in)) == 0);
 	}
 
-	__CPROVER_cover(ret == 0 && report[0] == DS4T_USB_INPUT_ID);
-	__CPROVER_cover(ret == 0 && report[0] == DS4T_BT_INPUT_ID);
-	__CPROVER_cover(ret == 0 && in.num_touch == DS4T_MAX_TOUCH);
-	__CPROVER_cover(ret == -1);
+	DS4T_COVER(ret == 0 && report[0] == DS4T_USB_INPUT_ID);
+	DS4T_COVER(ret == 0 && report[0] == DS4T_BT_INPUT_ID);
+	DS4T_COVER(ret == 0 && in.num_touch == DS4T_MAX_TOUCH);
+	DS4T_COVER(ret == -1);
 }

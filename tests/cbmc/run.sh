@@ -7,13 +7,13 @@
 #      the proof's own asserts; unwinding assertions make sure the loop bound
 #      really covers every iteration, so a pass is a proof up to the input
 #      bounds the proof states;
-#   2. coverage: every __CPROVER_cover() goal in the proof must be reachable,
+#   2. coverage: every DS4T_COVER() goal in the proof must be reachable,
 #      so a proof cannot pass because its assumptions ruled out the cases it
 #      is meant to check.
 #
 # A proof file configures its run with header lines:
 #   // cbmc-unwind: N         loop unwinding bound (required)
-#   // cbmc-stub: function    give the function no body, so it returns any value
+#   // cbmc-stub: function    replace the function's body with one returning any value
 #
 # Logs go to $CBMC_OUT (default build/tests/cbmc), one per proof and pass.
 set -euo pipefail
@@ -42,34 +42,46 @@ directive() {
     sed -n "s|^// cbmc-$2: *||p" "$1"
 }
 
+# Compiles proof $1 into goto binary $2, with any extra goto-cc flags after,
+# and applies the proof's stubs.
+build_goto() {
+    local proof=$1 goto=$2 name stub
+    shift 2
+    name=$(basename "$proof" .c)
+    # -std=gnu11: GCC 15 preprocesses as C23 by default, where bool is a
+    # keyword older CBMC front ends do not know.
+    goto-cc -std=gnu11 "$@" --function "$name" -I "$root/kernel" -I "$here" \
+        -o "$goto" "$proof" "$source_file"
+    while read -r stub; do
+        [ -n "$stub" ] || continue
+        # A generated body rather than none: CBMC 6 reports any call to a
+        # function without a body as a failed property.
+        goto-instrument --remove-function-body "$stub" "$goto" "$goto" >/dev/null
+        goto-instrument --generate-function-body "^$stub\$" \
+            --generate-function-body-options nondet-return "$goto" "$goto" >/dev/null
+    done < <(directive "$proof" stub)
+}
+
 run_proof() {
     local name=$1
     local proof=$here/proof_$name.c
-    local goto=$out/$name.goto
-    local unwind stub start
+    local unwind start
 
     [ -f "$proof" ] || { echo "cbmc: no proof $proof" >&2; return 1; }
     unwind=$(directive "$proof" unwind)
     [ -n "$unwind" ] || { echo "cbmc: $proof has no cbmc-unwind line" >&2; return 1; }
 
     start=$SECONDS
-    # -std=gnu11: GCC 15 preprocesses as C23 by default, where bool is a
-    # keyword older CBMC front ends do not know.
-    goto-cc -std=gnu11 --function "proof_$name" -I "$root/kernel" -I "$here" \
-        -o "$goto" "$proof" "$source_file"
-    while read -r stub; do
-        [ -n "$stub" ] || continue
-        goto-instrument --remove-function-body "$stub" "$goto" "$goto" >/dev/null
-    done < <(directive "$proof" stub)
-
-    if ! cbmc "$goto" "${checks[@]}" --unwind "$unwind" --unwinding-assertions \
+    build_goto "$proof" "$out/$name.goto"
+    if ! cbmc "$out/$name.goto" "${checks[@]}" --unwind "$unwind" --unwinding-assertions \
             >"$out/$name.log" 2>&1; then
         echo "FAIL  $name: property violated, see $out/$name.log"
         grep -E 'FAILURE$' "$out/$name.log" | sed 's/^/      /' || true
         return 1
     fi
 
-    cbmc "$goto" --cover cover --unwind "$unwind" >"$out/$name.cover.log" 2>&1 || true
+    build_goto "$proof" "$out/$name.cover.goto" -DDS4T_CBMC_COVER
+    cbmc "$out/$name.cover.goto" --cover cover --unwind "$unwind" >"$out/$name.cover.log" 2>&1 || true
     local summary
     summary=$(grep -E '^\*\* [0-9]+ of [0-9]+ covered' "$out/$name.cover.log" || true)
     if ! [[ $summary =~ ^\*\*\ ([0-9]+)\ of\ ([0-9]+)\ covered ]] ||

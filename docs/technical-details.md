@@ -180,9 +180,9 @@ The `Exhaustive*` suites ([`tests/unit/test_translate_exhaustive.cpp`](../tests/
 | `build_feature_bounds` | Every report number, both pad types, with or without the pad's calibration: in bounds, size fits |
 | `build_pad_output_bounds` | In bounds on both transports, right size, ID and valid flags |
 
-[`tests/cbmc/run.sh`](../tests/cbmc/run.sh) runs each proof twice: once for the properties (bounds, pointer, signed-overflow, shift and division checks plus the proof's asserts, with unwinding assertions so the loop bound is known to be enough), and once to check that every `__CPROVER_cover()` goal is reachable, so a proof cannot pass because its assumptions excluded the cases it is meant to check. Where a proof stubs `ds4t_crc32` (`// cbmc-stub:`), the CRC may return any value, so both a matching and a mismatching Bluetooth CRC are explored; `crc32` proves the CRC itself.
+[`tests/cbmc/run.sh`](../tests/cbmc/run.sh) runs each proof twice: once for the properties (bounds, pointer, signed-overflow, shift and division checks plus the proof's asserts, with unwinding assertions so the loop bound is known to be enough), and once to check that every `DS4T_COVER()` goal (a `__CPROVER_cover()` built only for that pass) is reachable, so a proof cannot pass because its assumptions excluded the cases it is meant to check. Where a proof stubs `ds4t_crc32` (`// cbmc-stub:`), the CRC may return any value, so both a matching and a mismatching Bluetooth CRC are explored; `crc32` proves the CRC itself.
 
-To add a proof, create `tests/cbmc/proof_<name>.c` defining `proof_<name>()`, with a `// cbmc-unwind: N` line and any `// cbmc-stub: function` lines. `make test-cbmc` picks it up. The proofs run in CI (the `formal` job, CBMC from Ubuntu's apt) and locally with any CBMC from 5.11 on.
+To add a proof, create `tests/cbmc/proof_<name>.c` defining `proof_<name>()`, with a `// cbmc-unwind: N` line and any `// cbmc-stub: function` lines. `make test-cbmc` picks it up. The proofs run in CI (the `formal` job, CBMC from Ubuntu's apt) and pass on CBMC 5.11, 5.95 and 6.6.
 
 ### Static Analysis and Warnings
 

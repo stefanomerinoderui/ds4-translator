@@ -13,6 +13,6 @@ void proof_crc32(void)
 	__CPROVER_assume(len <= DS4T_BT_INPUT_SIZE);
 	data = exact_buffer(len);
 	(void)ds4t_crc32(nondet_u8(), data, len);
-	__CPROVER_cover(len == 0);
-	__CPROVER_cover(len == DS4T_BT_INPUT_SIZE);
+	DS4T_COVER(len == 0);
+	DS4T_COVER(len == DS4T_BT_INPUT_SIZE);
 }

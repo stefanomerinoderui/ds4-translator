@@ -29,12 +29,12 @@ void proof_calibration_layout(void)
 
 	ret = ds4t_calibration_to_usb_layout(report, len, out);
 	if (ret != 0) {
-		__CPROVER_cover(1);
+		DS4T_COVER(1);
 		return;
 	}
 	if (report[0] == 0x02) {
 		assert(memcmp(out, report + 1, DS4T_CALIBRATION_SIZE) == 0);
-		__CPROVER_cover(1);
+		DS4T_COVER(1);
 		return;
 	}
 	assert(report[0] == 0x05);
@@ -44,5 +44,5 @@ void proof_calibration_layout(void)
 			      report + 1 + GYRO_RANGE + bt_word[i] * 2, 2) == 0);
 	assert(memcmp(out + GYRO_RANGE_END, report + 1 + GYRO_RANGE_END,
 		      DS4T_CALIBRATION_SIZE - GYRO_RANGE_END) == 0);
-	__CPROVER_cover(1);
+	DS4T_COVER(1);
 }

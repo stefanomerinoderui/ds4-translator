@@ -16,6 +16,19 @@
 
 #include "ds4t-translate.h"
 
+/*
+ * A coverage goal: run.sh's second pass checks every one is reachable. The
+ * goals only exist in that pass (built with DS4T_CBMC_COVER); in the property
+ * pass they compile to nothing, as CBMC 6 reports __CPROVER_cover outside
+ * --cover as a call to a function with no body. The condition is not
+ * evaluated there either, so it may read inputs freely.
+ */
+#ifdef DS4T_CBMC_COVER
+#define DS4T_COVER(cond) __CPROVER_cover(cond)
+#else
+#define DS4T_COVER(cond) ((void)0)
+#endif
+
 size_t nondet_size_t(void);
 u8 nondet_u8(void);
 bool nondet_bool(void);

@@ -28,12 +28,12 @@ void proof_parse_output_safe(void)
 	if (!dualsense && (found & DS4T_OUT_FLASH))
 		assert(len >= (data[0] == 0x05 ? 1u : 3u) + DS4_FLASH_END);
 
-	__CPROVER_cover(len == 0);
+	DS4T_COVER(len == 0);
 	if (len == 0)
 		return;
-	__CPROVER_cover(!dualsense && data[0] == 0x05 && (found & DS4T_OUT_FLASH));
-	__CPROVER_cover(!dualsense && data[0] == 0x11 && (found & DS4T_OUT_LED));
-	__CPROVER_cover(dualsense && data[0] == 0x02 && (found & DS4T_OUT_RUMBLE));
-	__CPROVER_cover(dualsense && data[0] == 0x31 && (found & DS4T_OUT_LED));
-	__CPROVER_cover(found == 0);
+	DS4T_COVER(!dualsense && data[0] == 0x05 && (found & DS4T_OUT_FLASH));
+	DS4T_COVER(!dualsense && data[0] == 0x11 && (found & DS4T_OUT_LED));
+	DS4T_COVER(dualsense && data[0] == 0x02 && (found & DS4T_OUT_RUMBLE));
+	DS4T_COVER(dualsense && data[0] == 0x31 && (found & DS4T_OUT_LED));
+	DS4T_COVER(found == 0);
 }

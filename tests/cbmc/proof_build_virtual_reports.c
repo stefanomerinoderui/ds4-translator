@@ -18,8 +18,8 @@ void proof_build_virtual_reports(void)
 	ds4t_build_dualsense(&in, nondet_u8(), real_battery, out);
 	assert(out[0] == DS4T_USB_INPUT_ID);
 
-	__CPROVER_cover(in.num_touch == 0);
-	__CPROVER_cover(in.num_touch == DS4T_MAX_TOUCH);
-	__CPROVER_cover(in.num_touch > DS4T_MAX_TOUCH);
-	__CPROVER_cover(real_battery);
+	DS4T_COVER(in.num_touch == 0);
+	DS4T_COVER(in.num_touch == DS4T_MAX_TOUCH);
+	DS4T_COVER(in.num_touch > DS4T_MAX_TOUCH);
+	DS4T_COVER(real_battery);
 }

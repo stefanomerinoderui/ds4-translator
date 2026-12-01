@@ -55,8 +55,8 @@ void proof_merge_output_spec(void)
 	/* The skip is spent by the first LED request, and only by it. */
 	assert(skip == (old_skip && !(found & DS4T_OUT_LED)));
 
-	__CPROVER_cover(want_rumble && want_led && want_flash);
-	__CPROVER_cover(old_skip && (found & DS4T_OUT_LED) &&
+	DS4T_COVER(want_rumble && want_led && want_flash);
+	DS4T_COVER(old_skip && (found & DS4T_OUT_LED) &&
 			led_differs(&req, &old));
-	__CPROVER_cover((found & DS4T_OUT_RUMBLE) && !want_rumble);
+	DS4T_COVER((found & DS4T_OUT_RUMBLE) && !want_rumble);
 }

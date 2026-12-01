@@ -48,7 +48,7 @@ void proof_parse_input_usb_bt_agree(void)
 		assert(memcmp(from_usb.touch[i], from_bt.touch[i],
 			      DS4T_TOUCH_SIZE) == 0);
 
-	__CPROVER_cover(count == 0);
-	__CPROVER_cover(count == USB_SLOTS);
-	__CPROVER_cover(count > DS4T_MAX_TOUCH);
+	DS4T_COVER(count == 0);
+	DS4T_COVER(count == USB_SLOTS);
+	DS4T_COVER(count > DS4T_MAX_TOUCH);
 }
