@@ -1,8 +1,10 @@
 name: Tests
 
 # Runs on every PR and push to main, and is reused by release.yml so a tag
-# cannot publish a build that fails them. Everything here runs unprivileged
-# on a runner with no controller: see the "tests" section of the Makefile.
+# cannot publish a build that fails them (unless this workflow already passed
+# on the tagged commit, which release.yml then does not repeat). Everything
+# here runs unprivileged on a runner with no controller: see the "tests"
+# section of the Makefile.
 on:
   push:
     branches: [main]

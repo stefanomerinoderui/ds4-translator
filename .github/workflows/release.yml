@@ -14,16 +14,52 @@ permissions:
   contents: read
 
 jobs:
+  # Works out which of the two suites below this commit still has to run, so a
+  # tag does not repeat what the merge to main already passed (see
+  # tools/ci/release-gate.sh for the rules). Anything uncertain runs them.
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tests: ${{ steps.gate.outputs.tests }}
+      kernel-vm: ${{ steps.gate.outputs.kernel-vm }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # The gate diffs against the previous release's tag.
+          fetch-depth: 0
+
+      - name: Decide which suites to run
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/ci/release-gate.sh
+
   # A tag must not publish a build that fails the test suite.
   tests:
+    needs: gate
+    if: needs.gate.outputs.tests == 'run'
     uses: ./.github/workflows/tests.yml
 
   # Nor one whose kernel module fails the VM suites on a debug kernel.
   kernel-vm:
+    needs: gate
+    if: needs.gate.outputs.kernel-vm == 'run'
     uses: ./.github/workflows/kernel-vm.yml
 
+  # A suite the gate skipped counts as passed; one that ran and failed does not.
+  # Every job below needs an explicit `if`, because a skipped dependency
+  # otherwise skips the whole chain after it.
   build-and-release:
-    needs: [tests, kernel-vm]
+    needs: [gate, tests, kernel-vm]
+    if: >-
+      ${{ !cancelled() && needs.gate.result == 'success'
+      && contains(fromJSON('["success", "skipped"]'), needs.tests.result)
+      && contains(fromJSON('["success", "skipped"]'), needs.kernel-vm.result) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -78,6 +114,7 @@ jobs:
   # steps, never in the ones that run the project's build scripts.
   packages:
     needs: build-and-release
+    if: ${{ !cancelled() && needs.build-and-release.result == 'success' }}
     permissions:
       contents: read
     uses: ./.github/workflows/packages.yml
@@ -95,6 +132,7 @@ jobs:
   # `v*` tag rule on the github-pages environment (see packaging/README.md).
   deploy-pages:
     needs: packages
+    if: ${{ !cancelled() && needs.packages.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       pages: write
