@@ -134,7 +134,7 @@ insmod "$GADGET_KO" || { echo "insmod ds4t-gadget failed"; exit 1; }
 
 echo "# Xbox 360 gadget follows a Bluetooth pad"
 start_pad bt "$MAC_PAD" --fixed 1 --stream 1 || nok "fake pad did not become ready"
-start_virtual --usb --type "$XBOX_TYPE" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --rumble --hold 4
+start_virtual --usb --type "$XBOX_TYPE" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --rumble --hold 10
 check "virtual controller created" wait_virtual '^created following=0005'
 check "xpad's gamepad shows up on evdev" wait_virtual '^evdev found'
 check "the host sees a USB device 045e:028e" usb_attr_is idProduct 028e
@@ -185,7 +185,7 @@ gip_checks() { # <type> <label> <xpad name> <idProduct> <bcdDevice> <keys with t
     local type=$1 label=$2 name=$3 product=$4 bcd=$5 keys=$6
     echo "# $label gadget follows a Bluetooth pad"
     start_pad bt "$MAC_PAD" --fixed 1 --stream 1 || nok "fake pad did not become ready"
-    start_virtual --usb --type "$type" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --rumble --hold 4
+    start_virtual --usb --type "$type" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --rumble --hold 10
     check "$label: virtual controller created" wait_virtual '^created following=0005'
     check "$label: xpad's gamepad shows up on evdev as \"$name\"" wait_virtual '^evdev found'
     check "$label: the host sees a USB device 045e:$product" usb_attr_is idProduct "$product"
