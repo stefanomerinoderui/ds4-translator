@@ -149,6 +149,11 @@ ScrollView {
                         root.availableHeight * 0.7 * implicitWidth / implicitHeight)
                     Layout.preferredHeight: width * (implicitHeight / implicitWidth)
                     opacity: InputMonitor.hasState ? 1 : 0.45
+                    // Dimming each part separately lets the translucent body
+                    // show the shoulder tabs behind it and stack with the stick
+                    // knobs in front, so those read lighter. Compose the drawing
+                    // first, then dim it as one picture.
+                    layer.enabled: !InputMonitor.hasState
                 }
 
                 Label {
