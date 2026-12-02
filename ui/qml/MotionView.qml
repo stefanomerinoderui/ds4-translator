@@ -162,8 +162,6 @@ ColumnLayout {
                 opacity: 0.8
                 x: (parent.width - width) / 2 + tilt.tiltX * (parent.width / 2 - 10)
                 y: (parent.height - height) / 2 + tilt.tiltY * (parent.height / 2 - 10)
-                Behavior on x { NumberAnimation { duration: 60 } }
-                Behavior on y { NumberAnimation { duration: 60 } }
             }
         }
 

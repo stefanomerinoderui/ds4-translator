@@ -68,6 +68,10 @@ SOCKCLIENT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sockclient.py"
 # ds4-ctl's client-side validation, and print the reply.
 raw() { printf '%s' "$1" | python3 -I "$SOCKCLIENT" "$SOCK" raw; }
 
+# stream_lines <prefix> <seconds> <command>: how many lines starting with
+# <prefix> a live-stream subscription (e.g. "test all rate=100") receives.
+stream_lines() { python3 -I "$SOCKCLIENT" "$SOCK" count "$1" "$2" "$3"; }
+
 # restart_daemon [daemon args...]: stop whatever is running and start fresh.
 restart_daemon() { stop_daemon; rm -f "$SOCK"; start_daemon "$@"; }
 

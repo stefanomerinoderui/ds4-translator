@@ -61,13 +61,70 @@ TEST(ValidateName, EnforcesUtf8) {
 }
 
 TEST(ReadOnlyCommands, OnlyObservingCommandsAreOpen) {
-    EXPECT_TRUE(is_read_only_command("status"));
-    EXPECT_TRUE(is_read_only_command(kTestCommand));
-    EXPECT_TRUE(is_read_only_command(kTestAllCommand));
+    for (const char *cmd : {"status", "test", "test all", "test rate=60", "test all rate=250"}) {
+        EXPECT_TRUE(is_read_only_command(cmd)) << cmd;
+    }
     for (const char *cmd : {"", "set-type ds4", "set-name ds4 x", "led 1 2 3 4 5", "identify",
                             "release-physical", "create-virtual ds4", "input 0", "forget-mac",
-                            "status ", "STATUS", "test all ", "led --reset"}) {
+                            "status ", "STATUS", "test all ", "test  all", "led --reset",
+                            "test rate=0", "test all rate=251", "test rate=60 all", "testall"}) {
         EXPECT_FALSE(is_read_only_command(cmd)) << cmd;
+    }
+}
+
+// ------------------------------------------------------------ live stream
+
+TEST(TestCommand, BuilderProducesTheWireForms) {
+    std::string err;
+    EXPECT_EQ(build_test_command(false, 0, &err), "test");
+    EXPECT_EQ(build_test_command(true, 0, &err), "test all");
+    EXPECT_EQ(build_test_command(false, 30, &err), "test rate=30");
+    EXPECT_EQ(build_test_command(true, 144, &err), "test all rate=144");
+    EXPECT_EQ(build_test_command(true, kTestRateMax, &err), "test all rate=250");
+    EXPECT_EQ(build_test_command(true, kTestRateMin, &err), "test all rate=1");
+}
+
+TEST(TestCommand, BuilderRefusesRatesOutsideTheRange) {
+    for (int rate : {-1, kTestRateMax + 1, 100000}) {
+        std::string err;
+        EXPECT_EQ(build_test_command(true, rate, &err), "") << rate;
+        EXPECT_NE(err, "") << rate;
+    }
+}
+
+TEST(TestCommand, ParserReadsWhatTheBuilderWrites) {
+    for (bool all : {false, true}) {
+        for (int rate : {0, 1, 30, 144, 250}) {
+            bool got_all = !all;
+            int got_rate = -1;
+            std::string err;
+            const std::string cmd = build_test_command(all, rate, &err);
+            ASSERT_TRUE(parse_test_command(cmd, &got_all, &got_rate, &err)) << cmd;
+            EXPECT_EQ(got_all, all) << cmd;
+            EXPECT_EQ(got_rate, rate) << cmd;
+        }
+    }
+}
+
+TEST(TestCommand, ParserRejectsBadRatesWithAnError) {
+    for (const char *cmd : {"test rate=", "test rate=0", "test rate=251", "test rate=+5",
+                            "test rate=-5", "test rate=05", "test rate=1.5", "test rate=12x",
+                            "test rate=0x10", "test all rate=99999999999999999999",
+                            "test rate= 5"}) {
+        std::string err;
+        EXPECT_FALSE(parse_test_command(cmd, nullptr, nullptr, &err)) << cmd;
+        EXPECT_NE(err, "") << cmd; // a test command with a bad rate says why
+    }
+}
+
+TEST(TestCommand, ParserLeavesOtherCommandsAlone) {
+    // Not test commands at all: no error to report, so the daemon answers
+    // them as it always has.
+    for (const char *cmd : {"", "status", "tes", "testall", "test all ", "test  all", "test rate=60 all",
+                            "test all all", "test speed=60", "test rate=60 rate=60", "TEST", "test\n"}) {
+        std::string err;
+        EXPECT_FALSE(parse_test_command(cmd, nullptr, nullptr, &err)) << cmd;
+        EXPECT_EQ(err, "") << cmd;
     }
 }
 

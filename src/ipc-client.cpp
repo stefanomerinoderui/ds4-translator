@@ -327,7 +327,7 @@ std::string validate_name(const std::string &name) {
 }
 
 bool is_read_only_command(const std::string &command) {
-    return command == "status" || command == kTestCommand || command == kTestAllCommand;
+    return command == "status" || parse_test_command(command, nullptr, nullptr, nullptr);
 }
 
 namespace {
@@ -458,8 +458,84 @@ std::string build_calibrate(const std::string &target, const std::string &step, 
 
 // -------------------------------------------------------------- live input
 
-const char *const kTestCommand = "test";
-const char *const kTestAllCommand = "test all";
+namespace {
+
+const char *const kRateKey = "rate=";
+
+// `rate=` value: plain decimal digits, no sign, no leading zero, within
+// range. The digit count is capped before converting so a long run of digits
+// cannot overflow.
+bool parse_rate_value(const std::string &text, int *out, std::string *error) {
+    const std::string range = std::to_string(kTestRateMin) + "-" + std::to_string(kTestRateMax);
+    const bool digits = !text.empty() && text.size() <= 3 &&
+                        std::all_of(text.begin(), text.end(),
+                                    [](char ch) { return ch >= '0' && ch <= '9'; });
+    const int value = digits ? std::stoi(text) : 0;
+    if (!digits || (text.size() > 1 && text[0] == '0') || value < kTestRateMin ||
+        value > kTestRateMax) {
+        if (error != nullptr) {
+            *error = "Invalid rate '" + text + "'. Supported: " + range + " (updates per second).";
+        }
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
+} // namespace
+
+std::string build_test_command(bool all_sources, int rate_hz, std::string *error) {
+    std::string command = all_sources ? "test all" : "test";
+    if (rate_hz == 0) {
+        return command;
+    }
+    command += " " + std::string(kRateKey) + std::to_string(rate_hz);
+    if (!parse_test_command(command, nullptr, nullptr, error)) {
+        return std::string();
+    }
+    return command;
+}
+
+bool parse_test_command(const std::string &command, bool *all_sources, int *rate_hz,
+                        std::string *error) {
+    // Split on single spaces, keeping empty tokens: a doubled or trailing
+    // space is not part of the grammar.
+    std::vector<std::string> words;
+    size_t start = 0;
+    while (true) {
+        const size_t space = command.find(' ', start);
+        words.push_back(command.substr(start, space == std::string::npos ? space : space - start));
+        if (space == std::string::npos) {
+            break;
+        }
+        start = space + 1;
+    }
+    if (words[0] != "test") {
+        return false;
+    }
+    size_t next = 1;
+    const bool all = next < words.size() && words[next] == "all";
+    if (all) {
+        ++next;
+    }
+    int rate = 0;
+    if (next < words.size() && words[next].rfind(kRateKey, 0) == 0) {
+        if (!parse_rate_value(words[next].substr(strlen(kRateKey)), &rate, error)) {
+            return false;
+        }
+        ++next;
+    }
+    if (next != words.size()) {
+        return false;
+    }
+    if (all_sources != nullptr) {
+        *all_sources = all;
+    }
+    if (rate_hz != nullptr) {
+        *rate_hz = rate;
+    }
+    return true;
+}
 
 const char *const kSourceVirtual = "VIRTUAL";
 const char *const kSourcePhysical = "PHYSICAL";

@@ -143,6 +143,7 @@ ds4-ctl set-type none          # Temporarily disable emulation (raw physical pas
 
 ```bash
 ds4-ctl test                       # Real-time button/stick/motion monitor & rumble/LED log
+ds4-ctl test --rate 120           # Same, with 120 updates per second instead of 30 (1–250)
 ds4-ctl identify                   # Blink lightbar and pulse rumble to identify the held pad
 ds4-ctl led 0 128 255 64 128       # Test custom RGB lightbar + left/right rumble (0–255)
 ds4-ctl led --reset                # Hand lightbar and rumble back to the game

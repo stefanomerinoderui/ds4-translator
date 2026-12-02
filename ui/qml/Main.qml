@@ -121,6 +121,11 @@ ApplicationWindow {
             || tabBar.currentIndex === window.calibrateTabIndex)
     }
 
+    // Ask the daemon for as many updates as the screen can show: more is
+    // wasted traffic, fewer shows as stepping. Follows the window to another
+    // monitor.
+    Component.onCompleted: InputMonitor.followRefreshRate(window)
+
     // Calibration is about the physical pad, whatever the test page was set
     // to watch; the test page's choice comes back when leaving.
     Binding {

@@ -8,6 +8,7 @@
 #include <csignal>
 #include <fcntl.h>
 #include <unistd.h>
+#include <algorithm>
 #include <poll.h>
 #include <cstring>
 #include <filesystem>
@@ -2957,9 +2958,6 @@ int main(int argc, char* argv[]) {
     auto last_synth_heartbeat = std::chrono::steady_clock::now();
     constexpr auto SYNTH_HEARTBEAT_INTERVAL = std::chrono::milliseconds(8);
 
-    auto last_test_broadcast = std::chrono::steady_clock::now();
-    constexpr auto TEST_BROADCAST_INTERVAL = std::chrono::milliseconds(33); // ~30Hz, plenty for a human-readable live view
-
     // While connected over Bluetooth, periodically check whether a USB
     // connection for the same controller has shown up, so plugging in a
     // cable takes over immediately instead of waiting for the Bluetooth
@@ -3015,9 +3013,15 @@ int main(int argc, char* argv[]) {
     // view) get both sources every tick and choose between them themselves;
     // plain `test` keeps sending only the active one, which is what ds4-ctl's
     // terminal monitor has always shown.
+    //
+    // Each subscriber picks its own STATE rate (`rate=<hz>` on the command),
+    // so a slow reader does not pay for a fast one: `next_due` is when its
+    // next STATE line goes out, `interval` the gap between two.
     struct TestSubscriber {
         int fd;
         bool all;
+        std::chrono::steady_clock::duration interval;
+        std::chrono::steady_clock::time_point next_due;
     };
     std::vector<TestSubscriber> test_subscribers;
     // Cap on live monitors: each one costs a write every broadcast tick and an
@@ -3095,12 +3099,23 @@ int main(int argc, char* argv[]) {
     std::chrono::steady_clock::time_point last_open_failure_time;
     constexpr auto OPEN_FAILURE_BACKOFF = std::chrono::seconds(5);
 
+    // Writes one payload (whole lines) to a subscriber. False means it must be
+    // dropped: it is gone, or took only part of the payload, which would leave
+    // a torn line in its stream. A full socket buffer (a reader briefly slower
+    // than its rate, easy to hit at 250 Hz) just skips this payload instead:
+    // every line is a fresh snapshot, so the next one catches it up.
+    auto send_to_subscriber = [](const TestSubscriber& subscriber, const std::string& payload) {
+        const ssize_t written = write(subscriber.fd, payload.c_str(), payload.size());
+        if (written == static_cast<ssize_t>(payload.size())) return true;
+        return written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+    };
+
     auto test_log_event = [&](const std::string& line) {
         test_event_log.push_back(line);
         if (test_event_log.size() > TEST_EVENT_LOG_MAX) test_event_log.pop_front();
         std::string msg = "EVENT " + line + "\n";
         for (auto it = test_subscribers.begin(); it != test_subscribers.end(); ) {
-            if (write(it->fd, msg.c_str(), msg.size()) < 0) {
+            if (!send_to_subscriber(*it, msg)) {
                 close(it->fd);
                 it = test_subscribers.erase(it);
             } else {
@@ -3124,8 +3139,15 @@ int main(int argc, char* argv[]) {
         }
     };
 
+    // One pass over the subscribers. Called on every main-loop pass while any
+    // exist: the LED/rumble and timing lines go out as soon as they are
+    // produced, while the STATE lines go only to the subscribers whose own
+    // rate says they are due.
     auto test_broadcast_state = [&]() {
         if (test_subscribers.empty()) return;
+        const auto now = std::chrono::steady_clock::now();
+        const bool any_due = std::any_of(test_subscribers.begin(), test_subscribers.end(),
+                                         [now](const TestSubscriber& s) { return s.next_due <= now; });
         // Formatted by the shared protocol client, the same code the readers
         // (ds4-ctl test, the Qt live view) parse it with.
         auto state_line = [](const char *source, const struct dualshock4_input_report_common& c,
@@ -3154,36 +3176,38 @@ int main(int argc, char* argv[]) {
             }
             return ds4ipc::format_state_line(source, state);
         };
-        // Both sources are prepared every tick: the emulated device and the
-        // physical controller are independent things to look at, and which
+        // Both sources are prepared when anyone is due: the emulated device and
+        // the physical controller are independent things to look at, and which
         // one a subscriber wants is its own business.
-        std::string virtual_line;
-        if (controller_type_emulates(target_type)) {
-            bool vdev_exists = g_kernel_vdev ||
-                ((backend_type == BACKEND_FUNCTIONFS) ? functionfs_is_open(&virtual_functionfs) : (uhid_fd >= 0));
-            if (vdev_exists && last_virtual_valid) {
-                virtual_line = state_line("VIRTUAL", last_virtual_common, last_virtual_touch);
+        std::string active_state; // what plain `test` has always sent: the active source alone
+        std::string both_state;
+        if (any_due) {
+            std::string virtual_line;
+            if (controller_type_emulates(target_type)) {
+                bool vdev_exists = g_kernel_vdev ||
+                    ((backend_type == BACKEND_FUNCTIONFS) ? functionfs_is_open(&virtual_functionfs) : (uhid_fd >= 0));
+                if (vdev_exists && last_virtual_valid) {
+                    virtual_line = state_line("VIRTUAL", last_virtual_common, last_virtual_touch);
+                } else {
+                    virtual_line = "NOTE VIRTUAL No active virtual controller yet (connect the physical controller, or run 'ds4-ctl create-virtual').\n";
+                }
             } else {
-                virtual_line = "NOTE VIRTUAL No active virtual controller yet (connect the physical controller, or run 'ds4-ctl create-virtual').\n";
+                virtual_line = "NOTE VIRTUAL Emulation is off (type=" + std::string(controller_type_config_str(target_type)) +
+                                "); the physical controller is passed through instead.\n";
             }
-        } else {
-            virtual_line = "NOTE VIRTUAL Emulation is off (type=" + std::string(controller_type_config_str(target_type)) +
-                            "); the physical controller is passed through instead.\n";
+            std::string physical_line;
+            if (last_phy_valid) {
+                physical_line = state_line("PHYSICAL", last_phy_common, last_phy_touch);
+            } else if (phy_fd < 0) {
+                physical_line = "NOTE PHYSICAL No physical controller connected.\n";
+            } else {
+                // Open but silent: Bluetooth under the unbind hide method has no
+                // live transport, so its reports never reach us.
+                physical_line = "NOTE PHYSICAL No reports from the physical controller yet.\n";
+            }
+            active_state = controller_type_emulates(target_type) ? virtual_line : physical_line;
+            both_state = virtual_line + physical_line;
         }
-        std::string physical_line;
-        if (last_phy_valid) {
-            physical_line = state_line("PHYSICAL", last_phy_common, last_phy_touch);
-        } else if (phy_fd < 0) {
-            physical_line = "NOTE PHYSICAL No physical controller connected.\n";
-        } else {
-            // Open but silent: Bluetooth under the unbind hide method has no
-            // live transport, so its reports never reach us.
-            physical_line = "NOTE PHYSICAL No reports from the physical controller yet.\n";
-        }
-        // What plain `test` has always sent: whichever source is the active
-        // one, on its own.
-        const std::string& active_line = controller_type_emulates(target_type) ? virtual_line : physical_line;
-        std::string both_lines = virtual_line + physical_line;
 
         // What the emulated device is asking the light bar and motors to do.
         // Sent on change: a view that mirrors it (the UI's light bar tester)
@@ -3208,7 +3232,6 @@ int main(int argc, char* argv[]) {
         // Sent to every subscriber: an older reader ignores lines it does not
         // recognise, exactly as it already does for EVENT.
         std::string timing_line;
-        auto now = std::chrono::steady_clock::now();
         if (now - timing_window_start >= TIMING_WINDOW) {
             auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(
                                   now - timing_window_start).count();
@@ -3222,12 +3245,18 @@ int main(int argc, char* argv[]) {
             timing = TimingWindow();
             timing_window_start = now;
         }
-        both_lines += output_line + timing_line;
-
-        const std::string single_payload = active_line + output_line + timing_line;
+        const std::string extra_lines = output_line + timing_line;
         for (auto it = test_subscribers.begin(); it != test_subscribers.end(); ) {
-            const std::string& payload = it->all ? both_lines : single_payload;
-            if (write(it->fd, payload.c_str(), payload.size()) < 0) {
+            const bool due = it->next_due <= now;
+            const std::string payload = (due ? (it->all ? both_state : active_state) : std::string()) + extra_lines;
+            if (due) {
+                // Fixed cadence from the previous slot, but never a catch-up
+                // burst after a stall: a subscriber that fell behind restarts
+                // from now.
+                it->next_due += it->interval;
+                if (it->next_due <= now) it->next_due = now + it->interval;
+            }
+            if (!payload.empty() && !send_to_subscriber(*it, payload)) {
                 close(it->fd);
                 it = test_subscribers.erase(it);
             } else {
@@ -3617,11 +3646,23 @@ int main(int argc, char* argv[]) {
             pfds.push_back(p);
         }
 
-        int poll_timeout = standalone_virtual ? 8 : (test_subscribers.empty() ? 1000 : 33);
+        std::chrono::nanoseconds poll_wait = standalone_virtual ? std::chrono::milliseconds(8)
+                                                                 : std::chrono::milliseconds(1000);
         if (!pending_clients.empty()) {
-            poll_timeout = std::min(poll_timeout, 100);
+            poll_wait = std::min<std::chrono::nanoseconds>(poll_wait, std::chrono::milliseconds(100));
         }
-        int poll_ret = poll(pfds.data(), pfds.size(), poll_timeout);
+        // Wake for the next live-monitor STATE line. Nanosecond resolution
+        // (ppoll rather than poll's whole milliseconds) so a 144 Hz
+        // subscriber gets 6.9 ms spacing, not alternating 6 and 7.
+        for (const TestSubscriber& subscriber : test_subscribers) {
+            poll_wait = std::min<std::chrono::nanoseconds>(
+                poll_wait, std::max(subscriber.next_due - std::chrono::steady_clock::now(),
+                                    std::chrono::steady_clock::duration::zero()));
+        }
+        struct timespec poll_timeout;
+        poll_timeout.tv_sec = static_cast<time_t>(poll_wait.count() / 1000000000);
+        poll_timeout.tv_nsec = static_cast<long>(poll_wait.count() % 1000000000);
+        int poll_ret = ppoll(pfds.data(), pfds.size(), &poll_timeout, nullptr);
         if (poll_ret < 0) {
             if (errno == EINTR) continue;
             std::cerr << "Poll failed: " << strerror(errno) << std::endl;
@@ -3655,13 +3696,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        if (!test_subscribers.empty()) {
-            auto now = std::chrono::steady_clock::now();
-            if (now - last_test_broadcast >= TEST_BROADCAST_INTERVAL) {
-                last_test_broadcast = now;
-                test_broadcast_state();
-            }
-        }
+        test_broadcast_state();
 
         // Handle Unix Domain Socket configuration clients: first those that
         // have sent (or closed) since last tick, then accept new connections.
@@ -3685,10 +3720,19 @@ int main(int argc, char* argv[]) {
                     std::string response = "Unknown command";
                     ControllerType want_virtual = TYPE_DS4; // set by parse_emulated_type() in the set-type/create-virtual matches
                     bool keep_open = false; // set by "test": ownership of client_fd moves to test_subscribers
-                    const bool command_allowed = ds4ipc::is_read_only_command(cmd) || ipc_peer_is_privileged(client_fd);
-                    const bool too_many_monitors = (cmd == ds4ipc::kTestCommand || cmd == ds4ipc::kTestAllCommand) &&
-                                                   test_subscribers.size() >= kMaxTestSubscribers;
-                    if (!command_allowed) {
+                    // A `test` command with a bad rate is refused as such (it is
+                    // read-only, so no privilege is involved) instead of being
+                    // reported as unknown.
+                    bool test_wants_all = false;
+                    int test_rate_hz = 0;
+                    std::string test_error;
+                    const bool is_test = ds4ipc::parse_test_command(cmd, &test_wants_all, &test_rate_hz, &test_error);
+                    const bool command_allowed = !test_error.empty() || ds4ipc::is_read_only_command(cmd) ||
+                                                 ipc_peer_is_privileged(client_fd);
+                    const bool too_many_monitors = is_test && test_subscribers.size() >= kMaxTestSubscribers;
+                    if (!test_error.empty()) {
+                        response = "Error: " + test_error;
+                    } else if (!command_allowed) {
                         response = std::string("Permission denied: this command needs root or membership of the '") +
                                    kControlGroup + "' group.";
                     } else if (too_many_monitors) {
@@ -4110,7 +4154,7 @@ int main(int argc, char* argv[]) {
                                                          (uint8_t)green, (uint8_t)blue, 0, 0);
                             response = "OK: Sent to the physical controller.";
                         }
-                    } else if (cmd == "test" || cmd == "test all") {
+                    } else if (is_test) {
                         // Turns this connection into a live push stream instead of a
                         // one-shot request/response: client_fd is handed off to
                         // test_subscribers (see the lambdas declared near the top of
@@ -4122,7 +4166,10 @@ int main(int argc, char* argv[]) {
                         // and the physical controller and picks between them
                         // itself, so the header names the active one only as
                         // information.
-                        const bool wants_all = (cmd == "test all");
+                        const bool wants_all = test_wants_all;
+                        const int rate_hz = test_rate_hz != 0 ? test_rate_hz : ds4ipc::kTestRateDefault;
+                        const auto interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                            std::chrono::nanoseconds(1000000000 / rate_hz));
                         std::string header = "OK: Test monitor active. Type=" + std::string(controller_type_name(target_type));
                         if (controller_type_emulates(target_type)) {
                             header += " Source=Virtual controller\n";
@@ -4151,7 +4198,8 @@ int main(int argc, char* argv[]) {
                                 std::string msg = "EVENT " + ev + "\n";
                                 if (write(client_fd, msg.c_str(), msg.size()) < 0) break; // dead fd; later ticks will drop it
                             }
-                            test_subscribers.push_back(TestSubscriber{client_fd, wants_all});
+                            test_subscribers.push_back(
+                                TestSubscriber{client_fd, wants_all, interval, std::chrono::steady_clock::now()});
                             g_has_test_subscribers = true;
                         } else {
                             close(client_fd);

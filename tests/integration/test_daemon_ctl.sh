@@ -44,6 +44,34 @@ check "daemon rejects an invalid type" "Unknown command" raw "set-type nope"
 
 if daemon_alive; then pass "daemon alive after bad input"; else fail "daemon alive after bad input"; fi
 
+# Live stream: each subscriber gets STATE/NOTE lines at the rate it asked for.
+# With emulation off and no controller the daemon sends one NOTE PHYSICAL line
+# per tick, which is what is counted here.
+# within <description> <count> <min> <max>
+within() {
+    if [ "$2" -ge "$3" ] && [ "$2" -le "$4" ]; then
+        pass "$1 ($2 lines)"
+    else
+        fail "$1 (got $2 lines, wanted $3..$4)"
+    fi
+}
+within "live stream without a rate keeps the 30 Hz default" \
+    "$(stream_lines "NOTE PHYSICAL" 2 "test all")" 45 75
+within "live stream honours rate=10" \
+    "$(stream_lines "NOTE PHYSICAL" 2 "test all rate=10")" 14 26
+within "live stream honours rate=100" \
+    "$(stream_lines "NOTE PHYSICAL" 2 "test all rate=100")" 150 250
+within "live stream honours rate=250" \
+    "$(stream_lines "NOTE PHYSICAL" 2 "test all rate=250")" 380 600
+within "plain test takes a rate too" \
+    "$(stream_lines "NOTE PHYSICAL" 2 "test rate=50")" 75 125
+for bad in "test rate=0" "test all rate=251" "test rate=05" "test all rate=" "test rate=99999999999999999999"; do
+    check "daemon refuses '$bad'" "Error: Invalid rate" raw "$bad"
+done
+check "ds4-ctl test --rate validates the rate before connecting" "Invalid rate" "$CTL" test --rate 0
+check "ds4-ctl test refuses unknown arguments" "usage: ds4-ctl test" "$CTL" test --bogus
+if daemon_alive; then pass "daemon alive after the live-stream checks"; else fail "daemon alive after the live-stream checks"; fi
+
 # Garbage and oversized input must not take the daemon down.
 raw "$(head -c 100000 /dev/zero | tr '\0' 'A')" >/dev/null 2>&1
 raw "$(head -c 100000 /dev/urandom | base64 -w0)" >/dev/null 2>&1
