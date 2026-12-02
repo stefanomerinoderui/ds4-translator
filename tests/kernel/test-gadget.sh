@@ -123,7 +123,7 @@ for type in 1 2; do
     maker=$([ "$type" = 1 ] && echo "Sony Computer Entertainment" || echo "Sony Interactive Entertainment")
     echo "# $name gadget follows a Bluetooth pad"
     start_pad bt "$MAC_PAD" --fixed 1 --stream 1 || nok "fake pad did not become ready"
-    start_virtual --usb --type "$type" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --rumble --hold 4
+    start_virtual --usb --type "$type" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --rumble --hold 10
     check "virtual controller created" wait_virtual '^created following=0005'
     check "its gamepad shows up on evdev" wait_virtual '^evdev found'
     check "the host sees a USB device $pid" usb_attr_is idProduct "$pid"

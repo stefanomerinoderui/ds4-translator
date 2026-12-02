@@ -64,7 +64,7 @@ for type in 1 2; do
     start_pad bt "$MAC_PAD" --fixed 1 --stream 1 || nok "fake pad did not become ready"
     check "pad starts on the regular driver" wait_driver "$MAC_PAD" "$FALLBACK"
 
-    start_virtual --type "$type" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --rumble --hold 4
+    start_virtual --type "$type" --mac "$MAC_VIRT" --pad-mac "$MAC_PAD" --rumble --hold 10
     check "virtual controller created" wait_virtual '^created following=0005'
     check "hid-playstation binds it" wait_driver "$MAC_VIRT" "$FALLBACK"
     check "its gamepad shows up on evdev" wait_virtual '^evdev found'

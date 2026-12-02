@@ -627,8 +627,14 @@ int main(int argc, char **argv)
 			close(raw);
 	}
 
-	for (int i = 0; i < hold * 10 && !g_stop; i++)
+	// The one early sample above can predate the fake pad's first report on
+	// a slow (debug) kernel, so a pad-following run keeps sampling through
+	// the hold; the test stops reading at the first state it wants.
+	for (int i = 0; i < hold * 10 && !g_stop; i++) {
+		if (pad_mac && !inject)
+			print_state(ev, "state");
 		sleep_ms(100);
+	}
 	// What the game still sees at the end, e.g. after the pad was unplugged.
 	print_state(ev, "final");
 	return 0;
