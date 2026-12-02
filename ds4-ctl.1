@@ -60,8 +60,9 @@ Sends a light bar colour and rumble levels (each 0-255) straight to the physical
 .B led --reset
 Hands the light bar and motors straight back to the emulated device.
 .TP
-.B test
+.B test [--rate <hz>]
 Live-monitors the active controller: button, stick, touchpad and motion state, the physical controller's report rate and the delay the daemon adds, plus a log of the LED/rumble commands sent to it.
+The \fB--rate\fR option sets how many updates per second the daemon sends, from 1 to 250 (default 30).
 .TP
 .B help
 Shows basic usage and command synopsis.

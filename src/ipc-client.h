@@ -143,15 +143,40 @@ extern const char *const kSetNameWarning;
 
 // -------------------------------------------------------------- live input
 
-// Commands that subscribe to the daemon's live input stream. Unlike every
-// other command this connection stays open: the daemon promotes it into its
-// broadcast subscriber list and pushes lines until the client disconnects.
+// Command that subscribes to the daemon's live input stream:
 //
-// kTestCommand follows whichever source is active (the emulated device, or
-// the physical controller when emulation is off). kTestAllCommand asks for
-// both every tick, so the reader can show either one on demand.
-extern const char *const kTestCommand;
-extern const char *const kTestAllCommand;
+//     test [all] [rate=<hz>]
+//
+// Unlike every other command this connection stays open: the daemon promotes
+// it into its broadcast subscriber list and pushes lines until the client
+// disconnects.
+//
+// Plain `test` follows whichever source is active (the emulated device, or
+// the physical controller when emulation is off). `test all` asks for both
+// every tick, so the reader can show either one on demand.
+//
+// `rate=` is how many STATE lines per second this subscriber wants, so each
+// client picks the data rate it can use (a terminal monitor is fine with 30, a
+// UI on a 144 Hz screen wants 144). The daemon sends at that fixed cadence; it
+// never goes faster than the controller reports.
+constexpr int kTestRateDefault = 30; // what a subscription without rate= gets
+constexpr int kTestRateMin = 1;
+constexpr int kTestRateMax = 250;
+
+// Builds the subscription command. rate_hz 0 leaves `rate=` out (the daemon
+// then uses kTestRateDefault, which is also what daemons that predate the
+// parameter send); anything else must be within kTestRateMin..kTestRateMax.
+// Returns an empty string and sets *error (when non-null) on a bad rate.
+std::string build_test_command(bool all_sources, int rate_hz, std::string *error);
+
+// Reads a subscription command back, with the same strictness as the builder
+// (single spaces, plain decimal digits, no sign or leading zero). Returns
+// true for a valid one, filling the outputs that are non-null; *rate_hz is 0
+// when the command named none. Returns false otherwise: *error is set when the
+// command is a test command with a bad rate, and left empty when it is not a
+// test command at all.
+bool parse_test_command(const std::string &command, bool *all_sources, int *rate_hz,
+                        std::string *error);
 
 // Values of InputState::source, and of the source word of a NOTE line.
 extern const char *const kSourceVirtual;

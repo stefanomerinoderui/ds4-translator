@@ -60,11 +60,12 @@ static void print_usage() {
     std::cout << "  tap <button>                     Briefly press+release one button on the active standalone" << std::endl;
     std::cout << "                                   virtual controller. For scripting automated input patterns." << std::endl;
     std::cout << "                                   Buttons: " << button_names_joined() << std::endl;
-    std::cout << "  test                             Live-monitor the active controller: current button/stick" << std::endl;
+    std::cout << "  test [--rate <hz>]               Live-monitor the active controller: current button/stick" << std::endl;
     std::cout << "                                   state in real time, plus a scrolling log of LED/rumble" << std::endl;
     std::cout << "                                   commands sent to it. Shows the virtual device for ds4/" << std::endl;
     std::cout << "                                   dualsense types, or the raw physical controller for" << std::endl;
     std::cout << "                                   none/hidden (LED/rumble aren't observable for none)." << std::endl;
+    std::cout << "                                   --rate sets the updates per second, 1-250 (default 30)." << std::endl;
     std::cout << "  identify                         Blink the physical controller's light bar (and pulse its" << std::endl;
     std::cout << "                                   heavy motor once) so you can tell which pad the daemon is" << std::endl;
     std::cout << "                                   actually holding" << std::endl;
@@ -222,7 +223,7 @@ static const CommandSpec kCommands[] = {
     {"release-physical", nullptr},
     {"resume-physical",  nullptr},
     {"tap",              nullptr},
-    {"test",             nullptr},
+    {"test",             "--rate"},
     {"identify",         nullptr},
     {"reset-controller", nullptr},
     {"pair",             nullptr},
@@ -581,7 +582,7 @@ static void redraw_test(const std::string& header, const std::vector<std::string
     std::cout << "\x1b[0J" << std::flush;
 }
 
-static int run_test_ui() {
+static int run_test_ui(int rate_hz) {
     // "test" is the one command whose connection stays open: the daemon
     // promotes this socket into its broadcast subscriber list, so the
     // exchange is driven here rather than through send_command().
@@ -593,7 +594,7 @@ static int run_test_ui() {
         return 1;
     }
 
-    if (!ds4ipc::write_command(fd, ds4ipc::kTestCommand, &error)) {
+    if (!ds4ipc::write_command(fd, ds4ipc::build_test_command(false, rate_hz, &error), &error)) {
         std::cerr << error << std::endl;
         close(fd);
         return 1;
@@ -963,7 +964,21 @@ int main(int argc, char* argv[]) {
     }
 
     if (cmd == "test") {
-        return run_test_ui();
+        int rate_hz = 0; // 0: leave it to the daemon's default
+        if (argc == 4 && std::string(argv[2]) == "--rate") {
+            // Validated by the same parser the daemon applies, so the limits
+            // are defined once.
+            std::string rate_error;
+            if (!ds4ipc::parse_test_command(std::string("test rate=") + argv[3], nullptr, &rate_hz,
+                                            &rate_error)) {
+                std::cerr << "Error: " << rate_error << std::endl;
+                return 1;
+            }
+        } else if (argc != 2) {
+            std::cerr << "Error: usage: ds4-ctl test [--rate <hz>]" << std::endl;
+            return 1;
+        }
+        return run_test_ui(rate_hz);
     }
 
     // The set-* commands build their command string through ds4ipc so their

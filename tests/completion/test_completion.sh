@@ -113,6 +113,7 @@ run_cases() {
     expect "$shell" "functionfs kernel-usb" set-backend xbox ""
     expect "$shell" "ds4 dualsense" set-name ""
     expect "$shell" "on off" set-mac-squat ""
+    expect "$shell" "--rate" test ""
     expect "$shell" "driver legacy unbind unlink" set-hide-method ""
     expect_includes "$shell" cross tap ""
     expect_includes "$shell" xboxone set-type ""
@@ -124,6 +125,7 @@ expect binary "ds4 dualsense xbox" set-backend ""
 expect binary "uhid functionfs kernel kernel-usb" set-backend ds4 ""
 expect binary "functionfs kernel-usb" set-backend xbox ""
 expect binary "on off" set-mac-squat ""
+expect binary "--rate" test ""
 
 for shell in bash fish zsh; do
     if command -v "$shell" >/dev/null; then

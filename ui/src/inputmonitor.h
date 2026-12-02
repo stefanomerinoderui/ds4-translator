@@ -6,6 +6,7 @@
 #include <QSocketNotifier>
 #include <QString>
 #include <QTimer>
+#include <QWindow>
 
 #include <string>
 
@@ -16,7 +17,7 @@
 //
 // This is the `test all` command, the one command whose connection stays
 // open: the daemon promotes the socket into its broadcast list and pushes a
-// STATE line per source about 30 times a second, so unlike the settings
+// STATE line per source at the rate `rate` asks for, so unlike the settings
 // commands there is no request/response pairing here and no IpcClient queue
 // involved. Both sources are tracked at all times and `source` only decides
 // which one the properties below report, so switching is instant.
@@ -35,6 +36,9 @@ class InputMonitor : public QObject {
     // Connected to the daemon's stream (which does not yet mean a controller
     // is reporting anything -- see `hasState`).
     Q_PROPERTY(bool connected READ isConnected NOTIFY connectedChanged)
+    // STATE lines per second asked of the daemon (1..250), so the view can
+    // match its screen's refresh rate. Changing it re-subscribes.
+    Q_PROPERTY(int rate READ rate WRITE setRate NOTIFY rateChanged)
     // Which device the properties below report: Virtual (the emulated
     // controller games see) or Physical (the controller the daemon reads).
     Q_PROPERTY(Source source READ source WRITE setSource NOTIFY sourceChanged)
@@ -153,6 +157,9 @@ public:
     bool isActive() const { return m_active; }
     void setActive(bool active);
 
+    int rate() const { return m_rate; }
+    void setRate(int rate);
+
     bool isConnected() const { return m_fd >= 0; }
     Source source() const { return m_source; }
     void setSource(Source source);
@@ -203,6 +210,10 @@ public:
     double latencyMeanMs() const { return m_result.latency_mean_us / 1000.0; }
     double latencyMaxMs() const { return m_result.latency_max_us / 1000.0; }
 
+    // Keeps `rate` at the refresh rate of the screen `window` is on, and
+    // follows it to another one.
+    Q_INVOKABLE void followRefreshRate(QWindow *window);
+
     // Starts a measurement: the daemon reports one window per second, and
     // this averages a few of them so a single unlucky window (a scheduling
     // hiccup, a controller that just woke up) does not stand for the whole
@@ -216,13 +227,14 @@ public:
 
 signals:
     void activeChanged();
+    void rateChanged();
     void connectedChanged();
     void sourceChanged();
     void noteChanged();
     void timingChanged();
     void outputChanged();
     // One signal for the whole input snapshot: every field of a STATE line
-    // changes together, ~30 times a second, so splitting it into a signal per
+    // changes together, up to `rate` times a second, so splitting it into a signal per
     // property would only multiply the work with no gain.
     void inputChanged();
 
@@ -257,6 +269,10 @@ private:
     // two-source stream): the plain "test" command is used instead, and only
     // the source that daemon considers active reports anything.
     bool m_allSources = true;
+    // Likewise cleared when the daemon rejects the `rate=` parameter, which
+    // it then streams without, at its own fixed rate.
+    bool m_rateSupported = true;
+    int m_rate = 60;
     int m_fd = -1;
     bool m_active = false;
     bool m_hasState[kSourceCount] = {false, false};

@@ -47,8 +47,6 @@ RowLayout {
         readonly property real ny: dial.axisY >= 128 ? (dial.axisY - 128) / 127 : (dial.axisY - 128) / 128
 
         spacing: 4
-        onNxChanged: canvas.requestPaint()
-        onNyChanged: canvas.requestPaint()
         onShapeChanged: canvas.requestPaint()
 
         Label {
@@ -121,11 +119,22 @@ RowLayout {
                     ctx.stroke();
                     ctx.lineWidth = 1;
                 }
+            }
 
-                ctx.fillStyle = root.accent;
-                ctx.beginPath();
-                ctx.arc(cx + dial.nx * radius, cy + dial.ny * radius, 5, 0, 2 * Math.PI);
-                ctx.fill();
+            // The stick itself moves with every input update, up to the
+            // screen's refresh rate. A scene-graph item, not part of the
+            // canvas: repainting the canvas on each update is a CPU redraw
+            // plus a texture upload, which is what held the dial below the
+            // rate the daemon streams at.
+            Rectangle {
+                readonly property real size: 10
+
+                x: canvas.width / 2 + dial.nx * canvas.radius - size / 2
+                y: canvas.height / 2 + dial.ny * canvas.radius - size / 2
+                width: size
+                height: size
+                radius: size / 2
+                color: root.accent
             }
         }
 

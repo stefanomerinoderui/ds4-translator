@@ -1,6 +1,10 @@
 #include "inputmonitor.h"
 
+#include <algorithm>
+
 #include <unistd.h>
+
+#include <QScreen>
 
 namespace {
 
@@ -43,6 +47,36 @@ void InputMonitor::setActive(bool active) {
     }
 }
 
+void InputMonitor::setRate(int rate) {
+    rate = std::clamp(rate, ds4ipc::kTestRateMin, ds4ipc::kTestRateMax);
+    if (m_rate == rate) {
+        return;
+    }
+    m_rate = rate;
+    emit rateChanged();
+    // The rate is part of the subscription, so a live stream has to be
+    // re-subscribed to change it.
+    if (m_fd >= 0) {
+        disconnectStream();
+        tryConnect();
+    }
+}
+
+void InputMonitor::followRefreshRate(QWindow *window) {
+    if (window == nullptr) {
+        return;
+    }
+    // A screen that reports no usable rate leaves the current one alone.
+    const auto apply = [this, window]() {
+        const QScreen *screen = window->screen();
+        if (screen != nullptr && screen->refreshRate() >= ds4ipc::kTestRateMin) {
+            setRate(qRound(screen->refreshRate()));
+        }
+    };
+    connect(window, &QWindow::screenChanged, this, apply);
+    apply();
+}
+
 void InputMonitor::setSource(Source source) {
     if (m_source == source) {
         return;
@@ -70,9 +104,11 @@ void InputMonitor::tryConnect() {
     }
     // "all": both sources every tick, since the view lets the user switch
     // between them without reconnecting. An older daemon rejects it, and the
-    // reply below downgrades this to the single-source command.
-    const char *command = m_allSources ? ds4ipc::kTestAllCommand : ds4ipc::kTestCommand;
-    if (!ds4ipc::write_command(fd, command, &error) ||
+    // reply below downgrades this to the single-source command. The same goes
+    // for the rate: a daemon that predates it is asked without one.
+    const std::string command =
+        ds4ipc::build_test_command(m_allSources, m_rateSupported ? m_rate : 0, &error);
+    if (command.empty() || !ds4ipc::write_command(fd, command, &error) ||
         !ds4ipc::set_non_blocking(fd, &error)) {
         close(fd);
         setConnectionNote(QString::fromStdString(error));
@@ -125,15 +161,21 @@ void InputMonitor::onReadable() {
         return;
     }
     if (status == ds4ipc::ReadStatus::Eof || status == ds4ipc::ReadStatus::Error) {
-        // A daemon older than "test all" rejects it and closes, and its reply
-        // carries no trailing newline, so it is still sitting in the buffer
-        // rather than having gone through handleLine().
-        const bool unsupported = status == ds4ipc::ReadStatus::Eof && m_allSources &&
-                                 m_buffer.rfind("Unknown command", 0) == 0;
+        // A daemon older than "test all" (or than its rate parameter) rejects
+        // the command and closes, and its reply carries no trailing newline,
+        // so it is still sitting in the buffer rather than having gone
+        // through handleLine().
+        const bool unknown = status == ds4ipc::ReadStatus::Eof &&
+                             m_buffer.rfind("Unknown command", 0) == 0;
         disconnectStream();
-        if (unsupported) {
-            // The retry timer reconnects in a moment with the single-source
-            // command, which every daemon version understands.
+        if (unknown && m_rateSupported) {
+            // The retry timer reconnects in a moment without the rate.
+            m_rateSupported = false;
+            setConnectionNote(tr("This daemon streams at a fixed rate. Restart "
+                                 "ds4-translator after updating it for smoother motion."));
+        } else if (unknown && m_allSources) {
+            // ... and then with the single-source command, which every daemon
+            // version understands.
             m_allSources = false;
             setConnectionNote(tr("This daemon only streams its active source. Restart "
                                  "ds4-translator after updating it to watch both."));

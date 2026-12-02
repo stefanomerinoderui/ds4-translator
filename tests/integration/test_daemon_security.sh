@@ -137,6 +137,18 @@ wait "$SUB_PID" 2>/dev/null
 sleep 1
 require "M1 daemon alive after subscriber flood" daemon_alive
 
+# The cap holds at the fastest rate too, and the loop keeps up with 16 monitors
+# each asking for 250 lines a second without starving other clients.
+client subscribe 150 4 "test all rate=250" >"$WORK/subscribed" &
+SUB_PID=$!
+sleep 2
+FDS=$(find "/proc/$DAEMON_PID/fd" -mindepth 1 2>/dev/null | wc -l)
+require "M1 subscribers asking for 250 Hz are capped (daemon holds $FDS fds, limit 60)" test "$FDS" -lt 60
+require "M1 status answers during the 250 Hz subscriber flood" status_ok
+wait "$SUB_PID" 2>/dev/null
+sleep 1
+require "M1 daemon alive after the 250 Hz subscriber flood" daemon_alive
+
 # ---- M1: descriptor exhaustion must not spin the loop at 100% CPU
 DAEMON_NOFILE=64 restart_daemon -t none
 unset DAEMON_NOFILE

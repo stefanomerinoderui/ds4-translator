@@ -4,7 +4,12 @@
 usage: sockclient.py <socket> <mode> [args...]
   raw                   read stdin, send it as one unterminated command, print the reply
   idle <seconds>        connect, send nothing, hold the connection open
-  subscribe <n> <secs>  open n `test` subscriptions and hold them
+  subscribe <n> <secs> [command]
+                        open n subscriptions (`test` unless a command is given)
+                        and hold them
+  count <prefix> <secs> <command>
+                        send a live-stream command, read for secs, and print how
+                        many lines began with prefix (the stream's rate)
   reset <n>             n times: send `status`, then close with a TCP-style RST
   fuzz <n> <seed>       send n random commands built from the daemon's verbs;
                         prints how many connections were refused
@@ -42,18 +47,39 @@ def idle(path, seconds):
     s.close()
 
 
-def subscribe(path, count, seconds):
+def subscribe(path, count, seconds, command="test"):
     held = []
     for _ in range(count):
         try:
             s = connect(path, 2.0)
-            s.sendall(b"test")
+            s.sendall(command.encode())
             held.append(s)
         except OSError:
             break
     print(len(held))
     sys.stdout.flush()
     time.sleep(seconds)
+
+
+def count_lines(path, prefix, seconds, command):
+    s = connect(path, 2.0)
+    s.sendall(command.encode())
+    deadline = time.monotonic() + seconds
+    buffer = b""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        s.settimeout(remaining)
+        try:
+            chunk = s.recv(65536)
+        except TimeoutError:
+            break
+        if not chunk:
+            break
+        buffer += chunk
+    s.close()
+    print(sum(1 for line in buffer.split(b"\n") if line.startswith(prefix.encode())))
 
 
 def reset(path, count):
@@ -72,7 +98,7 @@ VERBS = [
     "forget-mac", "led", "create-virtual", "destroy-virtual", "release-physical",
     "resume-physical", "input", "identify", "test", "test all", "led --reset",
 ]
-TOKENS = ["ds4", "dualsense", "xbox360", "none", "hidden", "uhid", "functionfs", "on", "off",
+TOKENS = ["ds4", "dualsense", "all", "rate=0", "rate=1", "rate=250", "rate=251", "rate=99999", "xbox360", "none", "hidden", "uhid", "functionfs", "on", "off",
           "--reset", "-1", "0", "255", "256", "4294967295", "4294967296", "99999999999999999999",
           "0x10", "", " ", "\x00", "\x1b[2J", "%s%s%s", "../../etc/passwd", "A" * 300, "ds4\x00x"]
 
@@ -108,7 +134,9 @@ if __name__ == "__main__":
     elif mode == "idle":
         idle(path, float(args[0]))
     elif mode == "subscribe":
-        subscribe(path, int(args[0]), float(args[1]))
+        subscribe(path, int(args[0]), float(args[1]), *args[2:])
+    elif mode == "count":
+        count_lines(path, args[0], float(args[1]), args[2])
     elif mode == "reset":
         reset(path, int(args[0]))
     elif mode == "fuzz":
