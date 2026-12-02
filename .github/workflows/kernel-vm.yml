@@ -11,8 +11,9 @@ name: Kernel VM tests
 # part of an hour), so:
 #   - pull requests: start it by hand (Actions > Kernel VM tests > Run
 #     workflow, pick the PR's branch). It is not a required check.
-#   - releases: release.yml calls it, and a tag that fails it publishes
-#     nothing.
+#   - releases: release.yml calls it unless nothing the suites exercise
+#     changed since the last release (tools/ci/release-gate.sh), and a tag
+#     that fails it publishes nothing.
 on:
   workflow_dispatch:
   workflow_call:
